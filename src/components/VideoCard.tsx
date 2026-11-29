@@ -41,14 +41,16 @@ export function VideoCard({ video, onPress, watched, index = 0 }: { video: Video
   const { channelsById } = useStore();
   const ch = channelsById.get(video.channelId);
   const open = onPress ?? (() => router.push({ pathname: '/watch/[id]', params: { id: video.id } }));
+  // the channel page only exists for approved channels (not for a single video or a playlist's video)
+  const openChannel = ch ? () => router.push({ pathname: '/channel/[id]', params: { id: video.channelId } }) : open;
 
   return (
     <Pressable onPress={open} style={({ pressed }) => [styles.card, softShadow, pressed && { transform: [{ scale: 0.98 }] }]}>
       <Thumbnail video={video} progress={watched ? 1 : undefined} />
       <View style={styles.meta}>
-        <Pressable hitSlop={6} onPress={() => router.push({ pathname: '/channel/[id]', params: { id: video.channelId } })}>
+        <Pressable hitSlop={6} onPress={openChannel}>
           <View style={[styles.ring, { borderColor: CANDY[index % CANDY.length] }]}>
-            <Avatar uri={ch?.avatar} name={video.channelTitle} size={36} />
+            <Avatar uri={ch?.avatar || video.channelAvatar} name={video.channelTitle} size={36} />
           </View>
         </Pressable>
         <View style={{ flex: 1 }}>
@@ -56,7 +58,7 @@ export function VideoCard({ video, onPress, watched, index = 0 }: { video: Video
             {video.title}
           </Text>
           <Text numberOfLines={1} style={[styles.sub, { color: p.textSecondary }]}>
-            {[video.channelTitle, formatViews(video.views), timeAgo(video.published)].filter(Boolean).join(' • ')}
+            {[video.channelTitle, formatViews(video.views), video.noDate ? '' : timeAgo(video.published)].filter(Boolean).join(' • ')}
           </Text>
         </View>
       </View>
@@ -96,7 +98,7 @@ export function CompactRow({ video, onPress }: { video: Video; onPress: () => vo
           {video.channelTitle}
         </Text>
         <Text numberOfLines={1} style={[styles.cSub, { color: p.textSecondary }]}>
-          {[formatViews(video.views), timeAgo(video.published)].filter(Boolean).join(' • ')}
+          {[formatViews(video.views), video.noDate ? '' : timeAgo(video.published)].filter(Boolean).join(' • ')}
         </Text>
       </View>
     </Pressable>

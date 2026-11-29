@@ -143,15 +143,16 @@ export default function Watch() {
           {video.title}
         </Text>
         <Text style={[styles.meta, { color: p.textSecondary }]}>
-          {[formatViews(video.views), timeAgo(video.published)].filter(Boolean).join('  ')}
+          {[formatViews(video.views), video.noDate ? '' : timeAgo(video.published)].filter(Boolean).join('  ')}
           <Text style={{ color: p.text, fontWeight: '600' }}>{moreInfo ? '  أقل' : '  ...المزيد'}</Text>
         </Text>
       </Pressable>
 
       <Pressable
         style={styles.channelRow}
+        disabled={!channel}
         onPress={() => router.push({ pathname: '/channel/[id]', params: { id: video.channelId } })}>
-        <Avatar uri={channel?.avatar} name={video.channelTitle} size={38} />
+        <Avatar uri={channel?.avatar || video.channelAvatar} name={video.channelTitle} size={38} />
         <View style={{ flex: 1 }}>
           <Text style={[styles.channelName, { color: p.text }]} numberOfLines={1}>
             {video.channelTitle}
@@ -160,7 +161,7 @@ export default function Watch() {
         </View>
         <View style={[styles.approved, { backgroundColor: p.chip }]}>
           <MaterialCommunityIcons name="shield-check" size={16} color={p.accent} />
-          <Text style={{ color: p.text, fontSize: 13, fontWeight: '600' }}>قناة آمنة</Text>
+          <Text style={{ color: p.text, fontSize: 13, fontWeight: '600' }}>{channel ? 'قناة آمنة' : 'فيديو آمن'}</Text>
         </View>
       </Pressable>
 

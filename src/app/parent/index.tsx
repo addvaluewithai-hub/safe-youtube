@@ -1,16 +1,16 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { Image } from 'expo-image';
-import { useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { useState, type ReactNode } from 'react';
+import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
 import { Text } from '@/components/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Avatar } from '@/components/Avatar';
 import { Chips } from '@/components/Chips';
+import { YouTubeSearch } from '@/components/parent/YouTubeSearch';
 import SUGGESTED from '@/data/suggested-channels.json';
-import { resolveChannel } from '@/lib/api';
 import { useStore } from '@/lib/store';
 import { ACCENT, FONT, K, softShadow, usePalette } from '@/lib/theme';
 import type { Channel } from '@/lib/types';
@@ -111,35 +111,7 @@ function PinSetup({ onDone }: { onDone: () => void }) {
 function Manage({ onChangePin }: { onChangePin: () => void }) {
   const p = usePalette();
   const insets = useSafeAreaInsets();
-  const { channels, addChannel, removeChannel, childName, setChildName } = useStore();
-  const [q, setQ] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [found, setFound] = useState<Channel | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const [tab, setTab] = useState<SegKey>(channels.length ? 'channels' : 'suggested');
-
-  const search = async () => {
-    if (!q.trim()) return;
-    setBusy(true);
-    setErr(null);
-    setFound(null);
-    try {
-      const ch = await resolveChannel(q.trim());
-      if (!ch) setErr('مش لاقيين القناة دي. جرب لينك القناة أو اسمها اللي بيبدأ بـ @');
-      else setFound(ch);
-    } catch {
-      setErr('حصلت مشكلة في الاتصال، جرب تاني');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const confirm = () => {
-    if (!found) return;
-    addChannel(found);
-    setFound(null);
-    setQ('');
-  };
+  const [tab, setTab] = useState<SegKey>('add');
 
   return (
     <View style={{ flex: 1, backgroundColor: p.bg, paddingTop: insets.top }}>
@@ -147,7 +119,7 @@ function Manage({ onChangePin }: { onChangePin: () => void }) {
         <Pressable onPress={close} hitSlop={10}>
           <MaterialCommunityIcons name="close" size={26} color={p.text} />
         </Pressable>
-        <Text style={[styles.headerTitle, { color: p.text }]}>القنوات المسموح بيها</Text>
+        <Text style={[styles.headerTitle, { color: p.text }]}>منطقة ولي الأمر</Text>
         <Pressable onPress={close} hitSlop={10}>
           <Text style={{ color: ACCENT, fontWeight: '700', fontSize: 15 }}>تم</Text>
         </Pressable>
@@ -157,96 +129,116 @@ function Manage({ onChangePin }: { onChangePin: () => void }) {
         value={tab}
         onChange={setTab}
         items={[
-          { key: 'channels', label: 'القنوات', icon: 'television-classic' },
+          { key: 'add', label: 'إضافة', icon: 'magnify-plus-outline' },
+          { key: 'approved', label: 'المسموح', icon: 'shield-check-outline' },
           { key: 'suggested', label: 'مقترحات', icon: 'star-shooting' },
-          { key: 'watch', label: 'المشاهدة', icon: 'history' },
-          { key: 'search', label: 'البحث', icon: 'magnify' },
+          { key: 'logs', label: 'السجل', icon: 'history' },
         ]}
       />
+      {tab === 'add' && <YouTubeSearch />}
+      {tab === 'approved' && <Approved onChangePin={onChangePin} />}
       {tab === 'suggested' && <Suggested />}
-      {tab === 'watch' && <WatchLog />}
-      {tab === 'search' && <SearchLog />}
-      {tab === 'channels' && (
-      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: insets.bottom + 32 }} keyboardShouldPersistTaps="handled">
-        <Text style={[styles.section, { color: p.text, marginTop: 4 }]}>اسم الطفل 👧🧒</Text>
-        <TextInput
-          value={childName}
-          onChangeText={setChildName}
-          placeholder="مثلاً: ليلى"
-          placeholderTextColor={p.textSecondary}
-          style={[styles.input, styles.nameInput, { backgroundColor: p.chip, color: p.text }]}
+      {tab === 'logs' && <Logs />}
+    </View>
+  );
+}
+
+function Approved({ onChangePin }: { onChangePin: () => void }) {
+  const p = usePalette();
+  const insets = useSafeAreaInsets();
+  const { channels, playlists, videos, removeChannel, removePlaylist, removeVideo, childName, setChildName } = useStore();
+  const nothing = !channels.length && !playlists.length && !videos.length;
+
+  return (
+    <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: insets.bottom + 32 }} keyboardShouldPersistTaps="handled">
+      <Text style={[styles.section, { color: p.text, marginTop: 4 }]}>اسم الطفل 👧🧒</Text>
+      <TextInput
+        value={childName}
+        onChangeText={setChildName}
+        placeholder="مثلاً: ليلى"
+        placeholderTextColor={p.textSecondary}
+        style={[styles.input, styles.nameInput, { backgroundColor: p.chip, color: p.text }]}
+      />
+      <Text style={[styles.label, { color: p.textSecondary, marginTop: 6 }]}>هيظهر في الصفحة الرئيسية: «أهلاً يا {childName.trim() || '...'} 👋»</Text>
+
+      {nothing && <Text style={[styles.section, { color: p.text }]}>لسه مفيش حاجة مضافة. روح لـ «إضافة» أو «مقترحات» ✨</Text>}
+
+      {channels.length > 0 && <Text style={[styles.section, { color: p.text }]}>📺 القنوات ({channels.length})</Text>}
+      {channels.map((c) => (
+        <Row key={c.id} title={c.title} sub={c.handle || 'القناة كلها'} left={<Avatar uri={c.avatar} name={c.title} size={40} />} onRemove={() => removeChannel(c.id)} />
+      ))}
+
+      {playlists.length > 0 && <Text style={[styles.section, { color: p.text }]}>📚 قوائم التشغيل ({playlists.length})</Text>}
+      {playlists.map((pl) => (
+        <Row
+          key={pl.id}
+          title={pl.title}
+          sub={[pl.channelTitle, pl.count].filter(Boolean).join(' • ')}
+          left={<Image source={{ uri: pl.thumbnail }} style={styles.rowThumb} contentFit="cover" />}
+          onRemove={() => removePlaylist(pl.id)}
         />
-        <Text style={[styles.label, { color: p.textSecondary, marginTop: 6 }]}>هيظهر في الصفحة الرئيسية: «أهلاً يا {childName.trim() || '...'} 👋»</Text>
+      ))}
 
-        <Text style={[styles.section, { color: p.text }]}>إضافة قناة 📺</Text>
-        <Text style={[styles.label, { color: p.textSecondary }]}>
-          الصق لينك قناة يوتيوب، أو اسمها (@handle)، أو لينك أي فيديو من القناة
+      {videos.length > 0 && <Text style={[styles.section, { color: p.text }]}>🎬 فيديوهات لوحدها ({videos.length})</Text>}
+      {videos.map((v) => (
+        <Row
+          key={v.id}
+          title={v.title}
+          sub={v.channelTitle}
+          left={<Image source={{ uri: v.thumbnail }} style={styles.rowThumb} contentFit="cover" />}
+          onRemove={() => removeVideo(v.id)}
+        />
+      ))}
+
+      <View style={[styles.note, { backgroundColor: K.pink + '33' }]}>
+        <MaterialCommunityIcons name="information-outline" size={20} color={p.text} />
+        <Text style={{ color: p.text, flex: 1, lineHeight: 20, fontSize: 13.5 }}>
+          الطفل هيشوف اللي في القائمة دي بس. الاقتراحات والبحث بيكونوا منها، ومفيش أي زرار يفتح يوتيوب برّه التطبيق.
         </Text>
-        <View style={styles.addRow}>
-          <TextInput
-            value={q}
-            onChangeText={setQ}
-            onSubmitEditing={search}
-            placeholder="مثلاً: youtube.com/@channel"
-            placeholderTextColor={p.textSecondary}
-            autoCapitalize="none"
-            autoCorrect={false}
-            style={[styles.input, { backgroundColor: p.chip, color: p.text, fontFamily: FONT.medium }]}
-          />
-          <Pressable onPress={search} style={styles.addBtn} disabled={busy}>
-            {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.addBtnText}>بحث</Text>}
-          </Pressable>
-        </View>
-        {err && <Text style={{ color: ACCENT, marginTop: 8 }}>{err}</Text>}
+      </View>
 
-        {found && (
-          <View style={[styles.found, { borderColor: p.border }]}>
-            <Avatar uri={found.avatar} name={found.title} size={48} />
-            <View style={{ flex: 1 }}>
-              <Text style={{ color: p.text, fontWeight: '700', fontSize: 16 }}>{found.title}</Text>
-              {found.handle ? <Text style={{ color: p.textSecondary }}>{found.handle}</Text> : null}
-            </View>
-            {channels.some((c) => c.id === found.id) ? (
-              <Text style={{ color: p.textSecondary }}>مضافة بالفعل</Text>
-            ) : (
-              <Pressable onPress={confirm} style={styles.addBtn}>
-                <Text style={styles.addBtnText}>إضافة</Text>
-              </Pressable>
-            )}
-          </View>
-        )}
+      <Pressable onPress={onChangePin} style={styles.linkRow}>
+        <MaterialCommunityIcons name="lock-reset" size={22} color={p.text} />
+        <Text style={{ color: p.text, fontSize: 15 }}>تغيير الرقم السري</Text>
+      </Pressable>
+    </ScrollView>
+  );
 
-        <Text style={[styles.section, { color: p.text }]}>
-          {channels.length ? `القنوات (${channels.length})` : 'لسه مفيش قنوات'}
-        </Text>
-        {channels.map((c) => (
-          <View key={c.id} style={[styles.chRow, { borderBottomColor: p.border }]}>
-            <Avatar uri={c.avatar} name={c.title} size={40} />
-            <View style={{ flex: 1 }}>
-              <Text style={{ color: p.text, fontWeight: '600', fontSize: 15 }} numberOfLines={1}>
-                {c.title}
-              </Text>
-              {c.handle ? <Text style={{ color: p.textSecondary, fontSize: 12.5 }}>{c.handle}</Text> : null}
-            </View>
-            <Pressable onPress={() => removeChannel(c.id)} hitSlop={10} accessibilityLabel={`حذف ${c.title}`}>
-              <MaterialCommunityIcons name="trash-can-outline" size={24} color={p.textSecondary} />
-            </Pressable>
-          </View>
-        ))}
-
-        <View style={[styles.note, { backgroundColor: K.pink + '33' }]}>
-          <MaterialCommunityIcons name="information-outline" size={20} color={p.text} />
-          <Text style={{ color: p.text, flex: 1, lineHeight: 20, fontSize: 13.5 }}>
-            الطفل هيشوف فيديوهات القنوات دي بس. الاقتراحات والبحث بيكونوا من نفس القنوات، ومفيش أي زرار يفتح يوتيوب برّه التطبيق.
+  function Row({ title, sub, left, onRemove }: { title: string; sub: string; left: ReactNode; onRemove: () => void }) {
+    return (
+      <View style={[styles.chRow, { borderBottomColor: p.border }]}>
+        {left}
+        <View style={{ flex: 1 }}>
+          <Text style={{ color: p.text, fontWeight: '600', fontSize: 14.5 }} numberOfLines={1}>
+            {title}
           </Text>
+          {sub ? <Text style={{ color: p.textSecondary, fontSize: 12.5 }} numberOfLines={1}>{sub}</Text> : null}
         </View>
-
-        <Pressable onPress={onChangePin} style={styles.linkRow}>
-          <MaterialCommunityIcons name="lock-reset" size={22} color={p.text} />
-          <Text style={{ color: p.text, fontSize: 15 }}>تغيير الرقم السري</Text>
+        <Pressable onPress={onRemove} hitSlop={10} accessibilityLabel={`حذف ${title}`}>
+          <MaterialCommunityIcons name="trash-can-outline" size={24} color={p.textSecondary} />
         </Pressable>
-      </ScrollView>
-      )}
+      </View>
+    );
+  }
+}
+
+function Logs() {
+  const [which, setWhich] = useState<'watch' | 'search'>('watch');
+  return (
+    <View style={{ flex: 1 }}>
+      <View style={styles.logToggle}>
+        {(
+          [
+            ['watch', 'سجل المشاهدة 🎬'],
+            ['search', 'سجل البحث 🔎'],
+          ] as const
+        ).map(([k, label]) => (
+          <Pressable key={k} onPress={() => setWhich(k)} style={[styles.logBtn, which === k && { backgroundColor: K.blueDeep }]}>
+            <Text style={{ color: which === k ? '#fff' : K.inkSoft, fontWeight: '700', fontSize: 13.5 }}>{label}</Text>
+          </Pressable>
+        ))}
+      </View>
+      {which === 'watch' ? <WatchLog /> : <SearchLog />}
     </View>
   );
 }
@@ -394,7 +386,7 @@ function EmptyLog({ text }: { text: string }) {
   );
 }
 
-type SegKey = 'channels' | 'suggested' | 'watch' | 'search';
+type SegKey = 'add' | 'approved' | 'suggested' | 'logs';
 function Segments({
   value,
   onChange,
@@ -450,6 +442,9 @@ const styles = StyleSheet.create({
   seg: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, height: 36, borderRadius: 18 },
   day: { fontSize: 15, fontWeight: '800', marginTop: 14, marginBottom: 8 },
   logRow: { flexDirection: 'row', gap: 10, alignItems: 'center', backgroundColor: '#fff', borderRadius: 16, padding: 6, marginBottom: 8 },
+  rowThumb: { width: 72, aspectRatio: 16 / 9, borderRadius: 8 },
+  logToggle: { flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingTop: 10 },
+  logBtn: { paddingHorizontal: 14, height: 34, borderRadius: 17, justifyContent: 'center', backgroundColor: '#fff' },
   logThumb: { width: 104, aspectRatio: 16 / 9, borderRadius: 10 },
   searchRow: { flexDirection: 'row', gap: 8, alignItems: 'center', backgroundColor: '#fff', borderRadius: 16, paddingHorizontal: 12, height: 48, marginBottom: 8 },
   linkRow: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 18 },

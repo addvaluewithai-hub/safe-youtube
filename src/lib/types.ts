@@ -3,7 +3,16 @@ export type Channel = {
   title: string;
   handle: string;
   avatar: string;
+  subscribers?: string;
+  verified?: boolean;
 };
+
+export type Playlist = { id: string; title: string; channelTitle: string; channelId: string; thumbnail: string; count: string; verified?: boolean };
+
+export type SearchItem =
+  | { kind: 'video'; video: Video }
+  | { kind: 'channel'; channel: Channel }
+  | { kind: 'playlist'; playlist: Playlist };
 
 /** Parent-only logs. There is deliberately no way to clear them from the app. */
 export type WatchEntry = { id: string; title: string; channelTitle: string; thumbnail: string; at: number };
@@ -20,4 +29,10 @@ export type Video = {
   description: string;
   duration?: number | null;
   short?: boolean;
+  channelAvatar?: string;
+  /** set when the video came from an approved playlist */
+  playlistId?: string;
+  /** YouTube gave no publish date; `published` is only a sort key */
+  noDate?: boolean;
+  verified?: boolean;
 };

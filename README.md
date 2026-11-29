@@ -8,7 +8,8 @@ A safe, cute video app for kids. It looks and feels like a familiar video app (h
 
 ## الفكرة بالعربي
 
-- ولي الأمر يضيف القنوات المسموح بيها (لينك القناة، أو `@handle`، أو لينك أي فيديو منها)، أو يختار من **١٠٧ قناة مقترحة** متراجعة.
+- ولي الأمر **يدوّر في يوتيوب نفسه** (بالوضع المقيّد) باسم فيديو أو قناة، ويضيف **فيديو واحد بس** أو **القناة كلها** أو **قائمة تشغيل كاملة**، ويقدر يتفرج على الفيديو الأول قبل ما يضيفه. ولصق اللينكات شغال برضه.
+- أو يختار من **١٠٧ قناة مقترحة** متراجعة.
 - الطفل بيشوف فيديوهات القنوات دي بس: الرئيسية، البحث، والاقتراحات كلها من نفس القنوات.
 - المشغّل هو مشغّل يوتيوب الرسمي (IFrame) لكن من غير أزرار يوتيوب، وفوقه طبقة بتمنع أي ضغطة توصل ليوتيوب، فالطفل مايقدرش يخرج من التطبيق.
 - **سجل المشاهدة وسجل البحث** بيظهروا لولي الأمر بس (ورا الرقم السري)، ومافيش زرار لمسحهم.
@@ -18,7 +19,9 @@ A safe, cute video app for kids. It looks and feels like a familiar video app (h
 | Kid side | Parent side (PIN-protected) |
 | --- | --- |
 | "Hi <name> 👋" home on a dreamy sky with drifting clouds | 4-digit PIN |
-| Candy-coloured filter chips (all / new / per channel) | Add a channel by URL, `@handle`, or any video link |
+| | **Search YouTube** (Restricted Mode) by video or channel name, or paste any channel / video / playlist link |
+| | Approve **one video**, a **whole channel**, or a **whole playlist**; preview a video before approving; ✓ marks verified channels |
+| Candy-coloured filter chips (all / new / per channel / per playlist) | Approved list with delete buttons |
 | Player with custom controls: tap, double-tap ±10s, scrub bar | 107 hand-picked, verified channels in 5 categories, one-tap add or "add all" |
 | Swipe **up** on the video → fullscreen; swipe up again → suggestions tray | Child's name for the greeting |
 | Swipe **down** → leave fullscreen / close the video | **Watch history** and **search history**: parent-only, cannot be cleared from the app |
@@ -33,11 +36,12 @@ A safe, cute video app for kids. It looks and feels like a familiar video app (h
  ─────────────────────────────                 ───────────────────────────
  channels, PIN, logs: on device  ──/api/feed──▶ reads each approved channel's public RSS feed
                                  ──/api/resolve▶ turns @handle / URL / video link into a channel
+ parent search                   ──/api/search─▶ YouTube search in Restricted Mode (videos / channels / playlists)
  player (WebView / iframe)       ──/player────▶ page hosting YouTube's IFrame player (no YT controls)
                                                + serves the web build (dist/)
 ```
 
-- **No YouTube API key is needed.** Feeds come from YouTube's public RSS. Optionally set a `YT_API_KEY` secret on the Worker (`npx wrangler secret put YT_API_KEY` inside `worker/`) to add video durations.
+- **No YouTube API key is needed.** Channel feeds come from YouTube's public RSS; search results and playlists are read from YouTube's pages (`worker/src/youtube.ts`). If YouTube changes those pages, that file is the one place to update. Optionally set a `YT_API_KEY` secret on the Worker (`npx wrangler secret put YT_API_KEY` inside `worker/`) to add video durations.
 - **Videos are played with YouTube's official embedded player**, so playback and ads stay within YouTube's terms.
 - Safety in the player: YouTube's controls are off (`controls=0`), a transparent layer catches every touch, and on mobile the WebView refuses to navigate anywhere outside the player.
 - Some videos (most often **Shorts**) don't allow embedding. When one fails, the app shows a friendly message, skips to the next video and hides that video from then on.

@@ -3,7 +3,10 @@
  *
  * - GET  /api/resolve?q=<@handle | channel URL | channel id | video URL>
  *        -> { id, title, handle, avatar }
- * - GET  /api/feed?ids=UC..,UC..   -> { videos: Video[] }  (latest videos of approved channels only)
+ * - GET  /api/search?q=..&type=all|video|channel|playlist
+ *        -> { items: SearchItem[] }  YouTube search in Restricted Mode, or details for a pasted link
+ * - GET  /api/feed?ids=UC..,UC..&pl=PL..,PL..
+ *        -> { videos: Video[] }  latest videos of approved channels + videos of approved playlists
  * - GET  /player?v=<videoId>       -> HTML page hosting the YouTube IFrame player with no controls.
  *        The app puts its own controls on top, so kids can't tap through to YouTube.
  * - everything else                -> static web build (Expo web export in ../dist)
@@ -17,27 +20,7 @@ export interface Env {
   YT_API_KEY?: string;
 }
 
-type Video = {
-  id: string;
-  title: string;
-  channelId: string;
-  channelTitle: string;
-  published: string;
-  thumbnail: string;
-  views: number | null;
-  description: string;
-  duration?: number | null;
-  /** YouTube Shorts (vertical clips). The RSS links them as /shorts/<id>. */
-  short: boolean;
-};
-
-const YT_HEADERS = {
-  'User-Agent':
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
-  'Accept-Language': 'en-US,en;q=0.9',
-  // skip the EU consent interstitial
-  Cookie: 'CONSENT=YES+1; SOCS=CAI',
-};
+import { CHANNEL_ID_RE, PLAYLIST_ID_RE, VIDEO_ID_RE, fetchYT, oembed, playlistVideos, search, videoInfo, type SearchItem, type Video } from './youtube';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -76,17 +59,8 @@ const attr = (xml: string, name: string, a: string) => {
   return m ? decodeEntities(m[1]) : '';
 };
 
-const CHANNEL_ID_RE = /^UC[\w-]{22}$/;
-const VIDEO_ID_RE = /^[\w-]{11}$/;
 
-async function fetchText(url: string, ttl: number): Promise<string | null> {
-  const res = await fetch(url, {
-    headers: YT_HEADERS,
-    cf: { cacheTtl: ttl, cacheEverything: true },
-  });
-  if (!res.ok) return null;
-  return res.text();
-}
+const fetchText = (url: string, ttl: number) => fetchYT(url, ttl);
 
 // ---------- channel resolve ----------
 
@@ -126,9 +100,14 @@ async function resolveChannel(q: string) {
   if (input.videoId) {
     page = await fetchText(`https://www.youtube.com/watch?v=${input.videoId}`, 3600);
     const m = page?.match(/"channelId":"(UC[\w-]{22})"/);
-    if (!m) return null;
-    input.channelId = m[1];
     page = null;
+    if (m) input.channelId = m[1];
+    else {
+      // watch page unavailable: oEmbed gives the channel URL instead
+      const o = await oembed(input.videoId);
+      if (!o?.authorUrl) return null;
+      Object.assign(input, parseInput(o.authorUrl));
+    }
   }
 
   if (!input.channelId && input.path) {
@@ -213,7 +192,7 @@ async function addDurations(videos: Video[], key: string) {
   }
 }
 
-async function feed(ids: string[], env: Env) {
+async function feed(ids: string[], playlists: string[], env: Env) {
   const results = await Promise.all(
     ids.map(async (id) => {
       const xml = await fetchText(`https://www.youtube.com/feeds/videos.xml?channel_id=${id}`, 900);
@@ -221,11 +200,76 @@ async function feed(ids: string[], env: Env) {
     }),
   );
   const allowed = new Set(ids);
-  // only ever return videos that belong to an approved channel
+  // channel feeds: only ever return videos that belong to an approved channel
   const videos = results.flat().filter((v) => allowed.has(v.channelId));
+
+  const fromPlaylists = await Promise.all(
+    playlists.map(async (pl) => {
+      const { videos: list } = await playlistVideos(pl).catch(() => ({ videos: [] as Video[] }));
+      if (list.length) return list;
+      // fallback: the playlist RSS (first 15 videos)
+      const xml = await fetchText(`https://www.youtube.com/feeds/videos.xml?playlist_id=${pl}`, 900);
+      return xml ? parseFeed(xml).map((v) => ({ ...v, playlistId: pl })) : [];
+    }),
+  );
+  const seen = new Set(videos.map((v) => v.id));
+  for (const v of fromPlaylists.flat()) if (!seen.has(v.id)) (seen.add(v.id), videos.push(v));
+
   videos.sort((a, b) => b.published.localeCompare(a.published));
   if (env.YT_API_KEY) await addDurations(videos, env.YT_API_KEY);
   return videos;
+}
+
+// ---------- search / pasted links ----------
+
+async function searchOrLookup(q: string, type: string): Promise<SearchItem[]> {
+  q = q.trim();
+  let url: URL | null = null;
+  try {
+    if (/^(https?:\/\/)?([\w-]+\.)?(youtube\.com|youtu\.be)\//i.test(q)) url = new URL(q.includes('://') ? q : 'https://' + q);
+  } catch {
+    url = null;
+  }
+  const list = url?.searchParams.get('list') ?? (PLAYLIST_ID_RE.test(q) ? q : null);
+  const looksLikeLink = !!url || q.startsWith('@') || CHANNEL_ID_RE.test(q) || !!list;
+  if (!looksLikeLink) return search(q, type);
+
+  const items: SearchItem[] = [];
+  const input = parseInput(q);
+  if (input.videoId) {
+    let v = await videoInfo(input.videoId);
+    if (!v) {
+      const o = await oembed(input.videoId);
+      const ch = o ? await resolveChannel(o.authorUrl) : null;
+      if (o && ch)
+        v = {
+          id: input.videoId,
+          title: o.title,
+          channelId: ch.id,
+          channelTitle: o.channelTitle,
+          published: new Date().toISOString(),
+          thumbnail: `https://i.ytimg.com/vi/${input.videoId}/hqdefault.jpg`,
+          views: null,
+          description: '',
+          short: false,
+          noDate: true,
+        };
+    }
+    if (v) {
+      items.push({ kind: 'video', video: v });
+      const ch = await resolveChannel(v.channelId);
+      if (ch) items.push({ kind: 'channel', channel: ch });
+    }
+  }
+  if (list && PLAYLIST_ID_RE.test(list)) {
+    const { meta } = await playlistVideos(list);
+    if (meta) items.unshift({ kind: 'playlist', playlist: meta });
+  }
+  if (!items.length && !list) {
+    const ch = await resolveChannel(q);
+    if (ch) items.push({ kind: 'channel', channel: ch });
+  }
+  return items;
 }
 
 // ---------- player page ----------
@@ -304,9 +348,19 @@ export default {
       }
 
       if (url.pathname === '/api/feed') {
-        const ids = [...new Set((url.searchParams.get('ids') ?? '').split(',').filter((x) => CHANNEL_ID_RE.test(x)))].slice(0, 60);
-        if (!ids.length) return json({ videos: [] });
-        return json({ videos: await feed(ids, env) }, 200, 300);
+        const list = (k: string, re: RegExp) => [...new Set((url.searchParams.get(k) ?? '').split(',').filter((x) => re.test(x)))];
+        // keep each request well under the Workers subrequest limit; the app splits bigger lists
+        const ids = list('ids', CHANNEL_ID_RE).slice(0, 40);
+        const pl = list('pl', PLAYLIST_ID_RE).slice(0, Math.max(0, 40 - ids.length));
+        if (!ids.length && !pl.length) return json({ videos: [] });
+        return json({ videos: await feed(ids, pl, env) }, 200, 300);
+      }
+
+      if (url.pathname === '/api/search') {
+        const q = (url.searchParams.get('q') ?? '').slice(0, 300);
+        if (!q.trim()) return json({ items: [] });
+        const type = url.searchParams.get('type') ?? 'all';
+        return json({ items: await searchOrLookup(q, type) }, 200, 600);
       }
 
       if (url.pathname === '/player') {

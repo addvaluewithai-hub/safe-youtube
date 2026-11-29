@@ -10,7 +10,8 @@ import { usePalette } from '@/lib/theme';
 
 export default function Home() {
   const p = usePalette();
-  const { ready, channels, feed, loading, error } = useStore();
+  const { ready, channels, playlists, videos: singles, feed, loading, error } = useStore();
+  const nothing = !channels.length && !playlists.length && !singles.length;
   const [chip, setChip] = useState('all');
 
   const chips = useMemo(
@@ -18,8 +19,9 @@ export default function Home() {
       { key: 'all', label: 'الكل', emoji: '🌈' },
       { key: 'new', label: 'جديد', emoji: '✨' },
       ...channels.map((c) => ({ key: c.id, label: c.title })),
+      ...playlists.map((pl) => ({ key: pl.id, label: pl.title.slice(0, 28), emoji: '📚' })),
     ],
-    [channels],
+    [channels, playlists],
   );
 
   const videos = useMemo(() => {
@@ -28,12 +30,12 @@ export default function Home() {
       const newest = Math.max(0, ...feed.map((v) => new Date(v.published).getTime()));
       return feed.filter((v) => newest - new Date(v.published).getTime() < 7 * 86400000);
     }
-    return feed.filter((v) => v.channelId === chip);
+    return feed.filter((v) => v.channelId === chip || v.playlistId === chip);
   }, [chip, feed]);
 
   const empty = !ready || (loading && !feed.length) ? (
     <ActivityIndicator style={{ marginTop: 60 }} color={p.accent} size="large" />
-  ) : !channels.length ? (
+  ) : nothing ? (
     <NoChannels />
   ) : error && !feed.length ? (
     <Message icon="wifi-off" text="مش قادرين نجيب الفيديوهات دلوقتي. اسحب لتحت عشان تحاول تاني." />
@@ -44,7 +46,7 @@ export default function Home() {
   return (
     <View style={{ flex: 1, backgroundColor: p.bg }}>
       <TopBar greeting />
-      {channels.length > 0 && <Chips chips={chips} value={chip} onChange={setChip} />}
+      {!nothing && <Chips chips={chips} value={chip} onChange={setChip} />}
       <VideoGrid videos={videos} empty={empty} />
     </View>
   );

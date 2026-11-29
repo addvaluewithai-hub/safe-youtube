@@ -2,10 +2,14 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { fetchFeed } from './api';
-import type { Channel, SearchEntry, Video, WatchEntry } from './types';
+import type { Channel, Playlist, SearchEntry, Video, WatchEntry } from './types';
 
 type Persisted = {
   channels: Channel[];
+  /** approved playlists: every video in them is allowed */
+  playlists: Playlist[];
+  /** individually approved videos */
+  videos: Video[];
   pin: string | null;
   childName: string;
   history: string[]; // video ids, most recent first (drives suggestions + 'watched' badges)
@@ -26,6 +30,10 @@ type Store = Persisted & {
   refresh: () => Promise<void>;
   addChannel: (c: Channel) => void;
   removeChannel: (id: string) => void;
+  addPlaylist: (p: Playlist) => void;
+  removePlaylist: (id: string) => void;
+  addVideo: (v: Video) => void;
+  removeVideo: (id: string) => void;
   setPin: (pin: string) => void;
   setChildName: (name: string) => void;
   markWatched: (v: Video) => void;
@@ -36,11 +44,17 @@ type Store = Persisted & {
 
 type Actions = Pick<
   Store,
-  'addChannel' | 'removeChannel' | 'setPin' | 'setChildName' | 'markWatched' | 'logSearch' | 'toggleSaved' | 'markBroken'
+  | 'addChannel'
+  | 'removeChannel'
+  | 'addPlaylist'
+  | 'removePlaylist'
+  | 'addVideo'
+  | 'removeVideo'
+  | 'setPin' | 'setChildName' | 'markWatched' | 'logSearch' | 'toggleSaved' | 'markBroken'
 >;
 
 const KEY = 'tvkids:v1';
-const empty: Persisted = { channels: [], pin: null, childName: '', history: [], watchLog: [], searchLog: [], saved: [], broken: [], feed: [] };
+const empty: Persisted = { channels: [], playlists: [], videos: [], pin: null, childName: '', history: [], watchLog: [], searchLog: [], saved: [], broken: [], feed: [] };
 const Ctx = createContext<Store | null>(null);
 
 export function StoreProvider({ children }: { children: ReactNode }) {
@@ -48,10 +62,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const channelsRef = useRef<Channel[]>([]);
+  const sourcesRef = useRef({ channels: [] as string[], playlists: [] as string[] });
   useEffect(() => {
-    channelsRef.current = state.channels;
-  }, [state.channels]);
+    sourcesRef.current = { channels: state.channels.map((c) => c.id), playlists: state.playlists.map((p) => p.id) };
+  }, [state.channels, state.playlists]);
 
   useEffect(() => {
     AsyncStorage.getItem(KEY)
@@ -65,11 +79,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [state, ready]);
 
   const refresh = useCallback(async () => {
-    const ids = channelsRef.current.map((c) => c.id);
+    const { channels, playlists } = sourcesRef.current;
     setLoading(true);
     setError(null);
     try {
-      const videos = await fetchFeed(ids);
+      const videos = await fetchFeed(channels, playlists);
       setState((s) => ({ ...s, feed: videos }));
     } catch (e) {
       setError(String(e));
@@ -78,7 +92,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const channelKey = state.channels.map((c) => c.id).join(',');
+  const channelKey = [...state.channels.map((c) => c.id), ...state.playlists.map((p) => p.id)].join(',');
   useEffect(() => {
     // fetch the feed whenever the approved channel list changes (refresh sets loading state; that is intended)
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -91,6 +105,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         addChannel: (c) =>
           setState((s) => (s.channels.some((x) => x.id === c.id) ? s : { ...s, channels: [...s.channels, c] })),
         removeChannel: (id) => setState((s) => ({ ...s, channels: s.channels.filter((c) => c.id !== id) })),
+        addPlaylist: (p) => setState((s) => (s.playlists.some((x) => x.id === p.id) ? s : { ...s, playlists: [...s.playlists, p] })),
+        removePlaylist: (id) => setState((s) => ({ ...s, playlists: s.playlists.filter((p) => p.id !== id) })),
+        addVideo: (v) => setState((s) => (s.videos.some((x) => x.id === v.id) ? s : { ...s, videos: [{ ...v, playlistId: undefined }, ...s.videos] })),
+        removeVideo: (id) => setState((s) => ({ ...s, videos: s.videos.filter((v) => v.id !== id) })),
         setPin: (pin) => setState((s) => ({ ...s, pin })),
         setChildName: (childName) => setState((s) => ({ ...s, childName })),
         markWatched: (v) =>
@@ -127,9 +145,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<Store>(() => {
     const allowed = new Set(state.channels.map((c) => c.id));
+    const allowedPl = new Set(state.playlists.map((p) => p.id));
     const broken = new Set(state.broken);
-    // never show anything from a channel the parent removed (even from the cached feed), or that can't play
-    const feed = state.feed.filter((v) => allowed.has(v.channelId) && !broken.has(v.id));
+    // Only approved sources, even from the cached feed: an approved channel, an approved playlist,
+    // or a single approved video. Videos that can't play are hidden.
+    const seen = new Set<string>();
+    const feed = [...state.feed.filter((v) => allowed.has(v.channelId) || (v.playlistId && allowedPl.has(v.playlistId))), ...state.videos]
+      .filter((v) => !broken.has(v.id) && !seen.has(v.id) && seen.add(v.id))
+      .sort((a, b) => b.published.localeCompare(a.published));
     return {
       ...state,
       feed,

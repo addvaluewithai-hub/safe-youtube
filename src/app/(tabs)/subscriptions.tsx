@@ -13,7 +13,7 @@ import { usePalette } from '@/lib/theme';
 
 export default function Subscriptions() {
   const p = usePalette();
-  const { channels, feed } = useStore();
+  const { channels, playlists, videos: singles, feed } = useStore();
   const [sel, setSel] = useState<string | null>(null);
   const videos = useMemo(() => (sel ? feed.filter((v) => v.channelId === sel) : feed), [sel, feed]);
 
@@ -47,7 +47,7 @@ export default function Subscriptions() {
   return (
     <View style={{ flex: 1, backgroundColor: p.bg }}>
       <TopBar />
-      {channels.length ? <VideoGrid videos={videos} header={header} /> : <NoChannels />}
+      {channels.length || playlists.length || singles.length ? <VideoGrid videos={videos} header={header} /> : <NoChannels />}
     </View>
   );
 }
