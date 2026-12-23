@@ -50,4 +50,5 @@ export async function searchYouTube(q: string, type: 'all' | 'video' | 'channel'
   return ((await res.json()) as { items: SearchItem[] }).items;
 }
 
-export const playerUrl = (videoId: string, startAt = 0) => `${API_BASE}/player?v=${videoId}${startAt ? `&t=${startAt}` : ''}`;
+/** `menu` shows YouTube's own controls, for the parents' quality screen */
+export const playerUrl = (videoId: string, startAt = 0, menu = false) => `${API_BASE}/player?v=${videoId}${startAt ? `&t=${startAt}` : ''}${menu ? '&menu=1' : ''}`;

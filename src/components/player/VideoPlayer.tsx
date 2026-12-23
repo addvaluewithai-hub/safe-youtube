@@ -8,6 +8,7 @@ import { Text } from '@/components/Text';
 import { clock } from '@/lib/format';
 import { useWatchTime } from '@/lib/activity';
 import type { Video } from '@/lib/types';
+import { noteQuality } from '@/lib/quality';
 import { flushProgress, knownDuration, resumeAt, saveProgress } from '@/lib/progress';
 import { ACCENT } from '@/lib/theme';
 
@@ -93,7 +94,8 @@ export function VideoPlayer(props: Props) {
         const { props: p } = live.current;
         setTime({ current: m.current, duration: m.duration, buffered: m.buffered });
         if (p.resume && m.current >= 1 && m.duration > 0) saveProgress(p.videoId, m.current, m.duration);
-      } else if (m.type === 'ready') setTime((t) => ({ ...t, duration: m.duration }));
+      } else if (m.type === 'quality') noteQuality(m.quality);
+      else if (m.type === 'ready') setTime((t) => ({ ...t, duration: m.duration }));
       else if (m.type === 'error') {
         setError(m.code);
         live.current.props.onError?.(m.code);

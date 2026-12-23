@@ -16,7 +16,7 @@ type WebViewRef = { injectJavaScript: (js: string) => void };
 // ads opening the store...) is blocked, so a child can never leave the app from inside the player.
 const ALLOWED = [API_BASE, 'https://www.youtube.com/embed', 'https://www.youtube-nocookie.com/embed', 'about:', 'https://www.youtube.com/iframe_api', 'https://www.youtube.com/s/'];
 
-export const Surface = forwardRef<SurfaceHandle, SurfaceProps>(function Surface({ videoId, startAt = 0, onMessage }, ref) {
+export const Surface = forwardRef<SurfaceHandle, SurfaceProps>(function Surface({ videoId, startAt = 0, menu = false, onMessage }, ref) {
   const web = useRef<WebViewRef>(null);
   useImperativeHandle(ref, () => ({
     send: (c) => web.current?.injectJavaScript(`handle(${JSON.stringify(JSON.stringify(c))});true;`),
@@ -25,7 +25,7 @@ export const Surface = forwardRef<SurfaceHandle, SurfaceProps>(function Surface(
   return (
     <WebView
       ref={web}
-      source={{ uri: playerUrl(videoId, startAt) }}
+      source={{ uri: playerUrl(videoId, startAt, menu) }}
       style={StyleSheet.absoluteFill}
       containerStyle={{ backgroundColor: '#000' }}
       allowsInlineMediaPlayback

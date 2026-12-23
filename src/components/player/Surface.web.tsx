@@ -4,7 +4,7 @@ import { playerUrl } from '@/lib/api';
 
 import type { PlayerMsg, SurfaceHandle, SurfaceProps } from './types';
 
-export const Surface = forwardRef<SurfaceHandle, SurfaceProps>(function Surface({ videoId, startAt = 0, onMessage }, ref) {
+export const Surface = forwardRef<SurfaceHandle, SurfaceProps>(function Surface({ videoId, startAt = 0, menu = false, onMessage }, ref) {
   const frame = useRef<HTMLIFrameElement>(null);
   const cb = useRef(onMessage);
   cb.current = onMessage;
@@ -28,7 +28,7 @@ export const Surface = forwardRef<SurfaceHandle, SurfaceProps>(function Surface(
   return (
     <iframe
       ref={frame}
-      src={playerUrl(videoId, startAt)}
+      src={playerUrl(videoId, startAt, menu)}
       allow="autoplay; encrypted-media; picture-in-picture"
       referrerPolicy="strict-origin-when-cross-origin"
       style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', border: 0, background: '#000' }}

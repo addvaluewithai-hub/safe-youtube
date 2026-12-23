@@ -5,6 +5,7 @@ import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 import { ShortCover } from '@/components/ShortCard';
 import { Text } from '@/components/Text';
 import { useWatchTime } from '@/lib/activity';
+import { noteQuality } from '@/lib/quality';
 import { K } from '@/lib/theme';
 import type { Video } from '@/lib/types';
 
@@ -30,6 +31,7 @@ export function ShortPlayer({ video, onError, onPlaying }: { video: Video; onErr
   const onMessage = useCallback(
     (m: PlayerMsg) => {
       if (m.type === 'time') setFrac(m.duration ? m.current / m.duration : 0);
+      else if (m.type === 'quality') noteQuality(m.quality);
       else if (m.type === 'error') {
         setState('error');
         onError();

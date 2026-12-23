@@ -9,6 +9,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Avatar } from '@/components/Avatar';
 import { Chips } from '@/components/Chips';
 import { TopChrome, useChromeScroll } from '@/components/Chrome';
+import { QualityCard, QualityScreen } from '@/components/parent/Quality';
 import { Reports } from '@/components/parent/Reports';
 import { Restore } from '@/components/parent/Restore';
 import { YouTubeSearch } from '@/components/parent/YouTubeSearch';
@@ -165,6 +166,9 @@ function Manage() {
   // changing the PIN: the current one first, so an unlocked phone left on the table is not enough
   const [pinStep, setPinStep] = useState<'current' | 'new' | null>(null);
   const [pinChanged, setPinChanged] = useState(false);
+  const [quality, setQuality] = useState(false);
+
+  if (quality) return <QualityScreen onClose={() => setQuality(false)} />;
 
   if (pinStep === 'current') return <PinEntry title="تغيير الرقم السري" subtitle="اكتب الرقم السري الحالي" onOk={() => setPinStep('new')} onCancel={() => setPinStep(null)} />;
   if (pinStep === 'new')
@@ -188,6 +192,7 @@ function Manage() {
       {tab === 'settings' && (
         <Settings
           pinChanged={pinChanged}
+          onQuality={() => setQuality(true)}
           onChangePin={() => {
             setPinChanged(false);
             setPinStep('current');
@@ -230,11 +235,12 @@ function Page({ children }: { children: ReactNode }) {
   );
 }
 
-function Settings({ pinChanged, onChangePin }: { pinChanged: boolean; onChangePin: () => void }) {
+function Settings({ pinChanged, onChangePin, onQuality }: { pinChanged: boolean; onChangePin: () => void; onQuality: () => void }) {
   const { childName, setChildName } = useStore();
   return (
     <Page>
       <Reports />
+      <QualityCard onOpen={onQuality} />
 
       <View style={[styles.card, softShadow]}>
         <Text style={styles.cardTitle}>الرقم السري 🔐</Text>

@@ -35,6 +35,7 @@ A safe, cute video app for kids. It looks and feels like a familiar video app (h
 - **Suggested**: 98 hand-picked channels in 5 categories.
 - **History**: what was watched (and for how long) and what was searched. Parents only. It is kept on the server, so clearing the app or the browser doesn't clear it.
 - **Daily report by email** to up to 5 parents, at an hour they choose: watch time, videos, searches, wrong PIN attempts, changes to the approved list. Each address confirms first, and every report has a stop link.
+- **Video quality**, down to 144p (about 95 MB an hour instead of 370 or more). The parent picks it once in YouTube's own menu, which is the only place YouTube allows it; YouTube then uses it for every video on that device.
 - **Restore by email** on a wiped or new device: brings back the approved list and the history.
 
 ## How it works

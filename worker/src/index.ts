@@ -13,6 +13,7 @@
  *        The app puts its own controls on top, so kids can't tap through to YouTube.
  * - /api/family/...                 -> the activity log, parents' emails and backup (family.ts, D1 database)
  * - /email/confirm, /email/stop     -> the buttons in the emails; daily reports go out from `scheduled`
+ * - GET  /player?v=..&menu=1       -> the same with YouTube's own controls, for parents to pick the quality in
  * - everything else                -> static web build (Expo web export in ../dist)
  *
  * No YouTube API key is needed: channel feeds come from YouTube's public RSS.
@@ -325,7 +326,11 @@ async function searchOrLookup(q: string, type: string): Promise<SearchItem[]> {
 
 // ---------- player page ----------
 
-function playerPage(videoId: string): string {
+/**
+ * `menu`: YouTube's own controls, in Arabic and muted. Only its quality menu can set the quality (the API ignores
+ * requests), and YouTube then remembers the choice for every video played on this device.
+ */
+function playerPage(videoId: string, menu: boolean): string {
   return `<!doctype html>
 <html><head>
 <meta charset="utf-8">
@@ -335,7 +340,7 @@ function playerPage(videoId: string): string {
   html,body{margin:0;height:100%;background:#000;overflow:hidden}
   #p{position:absolute;inset:0;width:100%;height:100%}
   /* the app draws its own controls; this layer swallows any stray taps */
-  #shield{position:absolute;inset:0;z-index:2}
+  #shield{position:absolute;inset:0;z-index:2${menu ? ';display:none' : ''}}
 </style>
 </head><body>
 <div id="p"></div><div id="shield"></div>
@@ -358,10 +363,11 @@ function playerPage(videoId: string): string {
     player = new YT.Player('p', {
       videoId: ${JSON.stringify(videoId)},
       host: 'https://www.youtube-nocookie.com',
-      playerVars: { autoplay:1, controls:0, disablekb:1, fs:0, iv_load_policy:3, modestbranding:1,
+      playerVars: { autoplay:1, ${menu ? "controls:1, mute:1, hl:'ar'" : 'controls:0'}, disablekb:1, fs:0, iv_load_policy:3, modestbranding:1,
                     playsinline:1, rel:0, cc_load_policy:0, start: startAt, origin: location.origin },
       events: {
         onReady: function(){ player.playVideo(); send({type:'ready', duration: player.getDuration()}); timer = setInterval(tick, 250); },
+        onPlaybackQualityChange: function(e){ send({type:'quality', quality: e.data}); },
         onStateChange: function(e){ send({type:'state', state: e.data}); tick(); },
         onError: function(e){ send({type:'error', code: e.data}); }
       }
@@ -427,7 +433,7 @@ export default {
       if (url.pathname === '/player') {
         const v = url.searchParams.get('v') ?? '';
         if (!VIDEO_ID_RE.test(v)) return new Response('bad id', { status: 400 });
-        return new Response(playerPage(v), {
+        return new Response(playerPage(v, url.searchParams.get('menu') === '1'), {
           headers: {
             'Content-Type': 'text/html; charset=utf-8',
             'Cache-Control': 'public, max-age=86400',
