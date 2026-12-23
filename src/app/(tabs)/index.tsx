@@ -1,53 +1,50 @@
-import { useMemo, useState } from 'react';
-import { ActivityIndicator, View } from 'react-native';
+import { View } from 'react-native';
 
-import { Chips } from '@/components/Chips';
-import { Message, NoChannels } from '@/components/Empty';
-import { TopBar } from '@/components/TopBar';
+import { ChannelRow } from '@/components/ChannelBubble';
+import { EndNote, Loading, Message, NoChannels } from '@/components/Empty';
+import { BAR, Greeting, TopBar } from '@/components/TopBar';
 import { VideoGrid } from '@/components/VideoGrid';
 import { useStore } from '@/lib/store';
-import { usePalette } from '@/lib/theme';
+import { K } from '@/lib/theme';
+import { useLayout } from '@/lib/useColumns';
+import { useMore } from '@/lib/useMore';
 
+/** A mix of everything the parents approved. Going through one channel is what the Channels tab is for. */
 export default function Home() {
-  const p = usePalette();
-  const { ready, channels, playlists, videos: singles, feed, loading, error } = useStore();
+  const { ready, channels, playlists, videos: singles, feed, loading, error, refresh } = useStore();
+  const { wide, height } = useLayout();
+  const { videos, loadMore, busy, done } = useMore('latest', feed);
   const nothing = !channels.length && !playlists.length && !singles.length;
-  const [chip, setChip] = useState('all');
 
-  const chips = useMemo(
-    () => [
-      { key: 'all', label: 'الكل', emoji: '🌈' },
-      { key: 'new', label: 'جديد', emoji: '✨' },
-      ...channels.map((c) => ({ key: c.id, label: c.title })),
-      ...playlists.map((pl) => ({ key: pl.id, label: pl.title.slice(0, 28), emoji: '📚' })),
-    ],
-    [channels, playlists],
-  );
+  const empty =
+    !ready || (loading && !feed.length) ? (
+      <Loading />
+    ) : nothing ? (
+      <NoChannels />
+    ) : error && !feed.length ? (
+      <Message icon="wifi-off" text="مش قادرين نجيب الفيديوهات دلوقتي." action="جرّب تاني" onAction={refresh} />
+    ) : (
+      <Message icon="video-off-outline" text="مفيش فيديوهات هنا" />
+    );
 
-  const videos = useMemo(() => {
-    if (chip === 'all') return feed;
-    if (chip === 'new') {
-      const newest = Math.max(0, ...feed.map((v) => new Date(v.published).getTime()));
-      return feed.filter((v) => newest - new Date(v.published).getTime() < 7 * 86400000);
-    }
-    return feed.filter((v) => v.channelId === chip || v.playlistId === chip);
-  }, [chip, feed]);
-
-  const empty = !ready || (loading && !feed.length) ? (
-    <ActivityIndicator style={{ marginTop: 60 }} color={p.accent} size="large" />
-  ) : nothing ? (
-    <NoChannels />
-  ) : error && !feed.length ? (
-    <Message icon="wifi-off" text="مش قادرين نجيب الفيديوهات دلوقتي. اسحب لتحت عشان تحاول تاني." />
-  ) : (
-    <Message icon="video-off-outline" text="مفيش فيديوهات هنا" />
+  const small = height < 700;
+  const header = (
+    <View style={wide && channels.length ? { flexDirection: 'row', alignItems: 'center' } : undefined}>
+      <View style={wide && channels.length ? { width: 340 } : undefined}>
+        <Greeting small={small} />
+      </View>
+      {channels.length > 0 && (
+        <View style={wide ? { flex: 1 } : undefined}>
+          <ChannelRow channels={channels} />
+        </View>
+      )}
+    </View>
   );
 
   return (
-    <View style={{ flex: 1, backgroundColor: p.bg }}>
-      <TopBar greeting />
-      {!nothing && <Chips chips={chips} value={chip} onChange={setChip} />}
-      <VideoGrid videos={videos} empty={empty} />
+    <View style={{ flex: 1, backgroundColor: K.sky }}>
+      <VideoGrid tabs barHeight={BAR} videos={videos} header={header} empty={empty} onEnd={loadMore} footer={<EndNote busy={busy} done={done} />} />
+      <TopBar />
     </View>
   );
 }

@@ -42,31 +42,10 @@
   "cat": "arabic"
  },
  {
-  "id": "UCSu_tPpsaaIpYhuD6CiRFkg",
-  "title": "Majid Tv",
-  "handle": "@MajidTv",
-  "avatar": "https://yt3.googleusercontent.com/ytc/AIdro_lCcLaQxWcvI2EGO1Yx8JghVogwuIvweQtKO2WljVQO8Z9U-9WIqXep9b4I_4RwnbLfMQ=s900-c-k-c0x00ffffff-no-rj",
-  "cat": "arabic"
- },
- {
   "id": "UCSquc8Ruq68uIX8xPCVQJxw",
   "title": "Jeem TV",
   "handle": "@jeemtv",
   "avatar": "https://yt3.googleusercontent.com/ytc/AIdro_lZXLWAbWDVS_qgFBvquKp_cQWmD7WSMf8sjIADnqxNEA=s900-c-k-c0x00ffffff-no-rj",
-  "cat": "arabic"
- },
- {
-  "id": "UCEPMvZlzmG5Z_3jUNat5KBg",
-  "title": "baraemtv",
-  "handle": "@baraemtv",
-  "avatar": "https://yt3.googleusercontent.com/ytc/AIdro_mRHTBalZfOgPPeIAlR6nlo68t7N4lsETjFgJiCyfLA5g=s900-c-k-c0x00ffffff-no-rj",
-  "cat": "arabic"
- },
- {
-  "id": "UCGGyNKZRK4Tfxkuf5nk7Q-g",
-  "title": "Iftahyasimsim",
-  "handle": "@Iftahyasimsim",
-  "avatar": "https://yt3.googleusercontent.com/ytc/AIdro_nsT6J66RRXQOxIcwzhFETzROi81JgGUBAc4u2Qz17hQA=s900-c-k-c0x00ffffff-no-rj",
   "cat": "arabic"
  },
  {
@@ -123,13 +102,6 @@
   "title": "BabyTV العربية",
   "handle": "@BabyTVArabic",
   "avatar": "https://yt3.googleusercontent.com/9wFx3QDV4idXtTl5qK8pH0jKXp1NQNzoqBS7Ln7-E1PU4-Grx5JzaDdYR9P4f7wD2tfKrXzwcg=s900-c-k-c0x00ffffff-no-rj",
-  "cat": "arabic"
- },
- {
-  "id": "UC-0Hlc7mxOF5Wdr7nIOy7oQ",
-  "title": "LamsaWorld",
-  "handle": "@LamsaWorld",
-  "avatar": "https://yt3.googleusercontent.com/ytc/AIdro_n308cFYm3aqBGkACUarl_RQ5PSnhMdTCv1IhNiDakq9Q=s900-c-k-c0x00ffffff-no-rj",
   "cat": "arabic"
  },
  {
@@ -315,13 +287,6 @@
   "cat": "songs"
  },
  {
-  "id": "UC-m9RjBornVsYR2r1XlYX1w",
-  "title": "HOGI PINKFONG",
-  "handle": "@hogipinkfong",
-  "avatar": "https://yt3.googleusercontent.com/rh_W1I-jMx1ab8XBPx7yM50BVyz9nbA5UJjck_HoxBltqGtTKjTAbAoS13CKuwQGttGkVzg4KQ=s900-c-k-c0x00ffffff-no-rj",
-  "cat": "songs"
- },
- {
   "id": "UCZzfOkvfLKdKYEWAZ_Vc0zg",
   "title": "Toddler Fun Learning",
   "handle": "@ToddlerFunLearning",
@@ -353,7 +318,7 @@
   "id": "UCAOtE1V7Ots4DjM8JLlrYgg",
   "title": "Peppa Pig - Official Channel",
   "handle": "@peppapig",
-  "avatar": "",
+  "avatar": "https://yt3.googleusercontent.com/13Y1jOLVSE09l52UWslwmQdEGEK2MJYE6VxGb_cgGOsZKJbBGUvCFt8ivnCEv4sOG_tNJQl4_2c=s900-c-k-c0x00ffffff-no-rj",
   "cat": "shows"
  },
  {
@@ -427,13 +392,6 @@
   "cat": "shows"
  },
  {
-  "id": "UCxfXsIz4mChvd1sSpOBomfg",
-  "title": "ArthurTV",
-  "handle": "@ArthurTV",
-  "avatar": "https://yt3.googleusercontent.com/ytc/AIdro_m3_k5Dtw11o0poZbyI8MCtEg6zZJHXrM--axdiOD8Q8g=s900-c-k-c0x00ffffff-no-rj",
-  "cat": "shows"
- },
- {
   "id": "UCPlwvN0w4qFSP1FllALB92w",
   "title": "Numberblocks",
   "handle": "@Numberblocks",
@@ -501,20 +459,6 @@
   "title": "Bluey - Official Channel",
   "handle": "@BlueyOfficialChannel",
   "avatar": "https://yt3.googleusercontent.com/9ZRDyQUdgLIszmtj-_hxjwsoZ5bpfYrBXItJWs_9-9UbCZQrB_6GoyJplWDAHkxNhVddz4nA2Q=s900-c-k-c0x00ffffff-no-rj",
-  "cat": "shows"
- },
- {
-  "id": "UCvNQZmj-bIcYaWjpcsaadyA",
-  "title": "StoryBots: Official Channel",
-  "handle": "@StoryBotsOfficial",
-  "avatar": "https://yt3.googleusercontent.com/JsRyKpJ6YinE-iQvTfs9-c-aTrXdZ38SoO2j_fA9UME4pqVlDPUJuodRRc-4LrxGpC8KcWZJ4g=s900-c-k-c0x00ffffff-no-rj",
-  "cat": "shows"
- },
- {
-  "id": "UCTbOpBJCsY7Y4mxm27abd-A",
-  "title": "Barney Official",
-  "handle": "@BarneyOfficial",
-  "avatar": "https://yt3.googleusercontent.com/ytc/AIdro_l6LfiGUOovI1gGphSJuRe0J78AzT4UMRYC_hyCjtiSi8XqkNILzrxpVmBSvC9ns51YqA=s900-c-k-c0x00ffffff-no-rj",
   "cat": "shows"
  },
  {
@@ -732,13 +676,6 @@
   "title": "Art Land",
   "handle": "@ArtLandhowtodraw",
   "avatar": "https://yt3.googleusercontent.com/nz9GVXQPb9JU1Q45juj19F-Cb4GWHaXo68oND5sV_rAFLs035pX-4aBtQDedKtF-ZPZ_Texkz9k=s900-c-k-c0x00ffffff-no-rj",
-  "cat": "arts"
- },
- {
-  "id": "UCMIhE-jgyZsmAqivrFtikrQ",
-  "title": "MsBooksy",
-  "handle": "@MsBooksy",
-  "avatar": "https://yt3.googleusercontent.com/ytc/AIdro_lPvVB8dPz8JG07T3WmPwGc7-a97Nz5pzLU1ok20CA=s900-c-k-c0x00ffffff-no-rj",
   "cat": "arts"
  },
  {

@@ -1,58 +1,82 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { router } from 'expo-router';
 import { Image } from 'expo-image';
-import { useState, type ReactNode } from 'react';
-import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Platform, Pressable, ScrollView, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
 
 import { Text } from '@/components/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Avatar } from '@/components/Avatar';
 import { Chips } from '@/components/Chips';
+import { TopChrome, useChromeScroll } from '@/components/Chrome';
 import { YouTubeSearch } from '@/components/parent/YouTubeSearch';
+import { RoundBtn } from '@/components/TopBar';
 import SUGGESTED from '@/data/suggested-channels.json';
+import { goBack as close } from '@/lib/open';
 import { useStore } from '@/lib/store';
 import { ACCENT, FONT, K, softShadow, usePalette } from '@/lib/theme';
 import type { Channel } from '@/lib/types';
+import { useLayout } from '@/lib/useColumns';
 
-const close = () => (router.canGoBack() ? router.back() : router.replace('/'));
 
 export default function Parent() {
   const { pin } = useStore();
   const [unlocked, setUnlocked] = useState(false);
-  const [changing, setChanging] = useState(false);
 
-  if (!pin || changing) return <PinSetup onDone={() => { setChanging(false); setUnlocked(true); }} />;
-  if (!unlocked) return <PinEntry onOk={() => setUnlocked(true)} />;
-  return <Manage onChangePin={() => setChanging(true)} />;
+  if (!pin) return <PinSetup onDone={() => setUnlocked(true)} onCancel={close} />;
+  if (!unlocked) return <PinEntry title="منطقة ولي الأمر" subtitle="اكتب الرقم السري" onOk={() => setUnlocked(true)} onCancel={close} />;
+  return <Manage />;
 }
 
 // ---------------- PIN ----------------
 
-function Pad({ title, subtitle, onComplete, error }: { title: string; subtitle?: string; onComplete: (code: string) => void; error?: string }) {
+function Pad({ title, subtitle, onComplete, onCancel, error }: { title: string; subtitle?: string; onComplete: (code: string) => void; onCancel: () => void; error?: string }) {
   const p = usePalette();
   const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
+  const low = height < 720; // a short window: everything still fits without scrolling
   const [code, setCode] = useState('');
   const press = (d: string) => {
     const c = (code + d).slice(0, 4);
     setCode(c);
     if (c.length === 4) setTimeout(() => (onComplete(c), setCode('')), 120);
   };
+
+  // digits typed on a computer's keyboard
+  const live = useRef(press);
+  useLayoutEffect(() => {
+    live.current = press;
+  });
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    const key = (e: KeyboardEvent) => {
+      const d = e.key.replace(/[٠-٩]/, (x) => String(x.charCodeAt(0) - 0x660));
+      if (/^\d$/.test(d)) live.current(d);
+      else if (e.key === 'Backspace') setCode((c) => c.slice(0, -1));
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, []);
+
   const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', '⌫'];
   return (
-    <View style={[styles.padWrap, { backgroundColor: p.bg, paddingTop: insets.top + 12 }]}>
-      <Pressable onPress={close} style={styles.closeBtn} hitSlop={10}>
+    <ScrollView style={{ flex: 1, backgroundColor: p.bg }} contentContainerStyle={[styles.padWrap, { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 12 }, low && { gap: 4 }]}>
+      <Pressable onPress={onCancel} style={[styles.closeBtn, low && { marginBottom: 0 }]} hitSlop={10} accessibilityLabel="إغلاق">
         <MaterialCommunityIcons name="close" size={26} color={p.text} />
       </Pressable>
-      <View style={[styles.lockBubble, softShadow]}><MaterialCommunityIcons name="shield-lock" size={48} color={ACCENT} /></View>
+      {!low && (
+        <View style={[styles.lockBubble, softShadow]}>
+          <MaterialCommunityIcons name="shield-lock" size={48} color={ACCENT} />
+        </View>
+      )}
       <Text style={[styles.padTitle, { color: p.text }]}>{title}</Text>
       {subtitle ? <Text style={{ color: p.textSecondary, textAlign: 'center' }}>{subtitle}</Text> : null}
-      <View style={[styles.dots, { direction: 'ltr' }]}>
+      <View style={[styles.dots, { direction: 'ltr' }, low && { marginTop: 6 }]}>
         {[0, 1, 2, 3].map((i) => (
           <View key={i} style={[styles.dot, { borderColor: K.pinkDeep }, i < code.length && { backgroundColor: K.pinkDeep }]} />
         ))}
       </View>
-      <Text style={{ color: ACCENT, minHeight: 20 }}>{error ?? ''}</Text>
+      <Text style={{ color: ACCENT, minHeight: 20, fontWeight: '700' }}>{error ?? ''}</Text>
       <View style={[styles.keys, { direction: 'ltr' }]}>
         {keys.map((k, i) =>
           k === '' ? (
@@ -61,38 +85,43 @@ function Pad({ title, subtitle, onComplete, error }: { title: string; subtitle?:
             <Pressable
               key={i}
               onPress={() => (k === '⌫' ? setCode((c) => c.slice(0, -1)) : press(k))}
-              style={({ pressed }) => [styles.key, softShadow, { backgroundColor: pressed ? K.pink : '#fff' }]}>
+              style={({ pressed }) => [styles.key, low && { height: 56 }, softShadow, { backgroundColor: pressed ? K.pink : '#fff' }]}>
               <Text style={[styles.keyText, { color: p.text }]}>{k}</Text>
             </Pressable>
           ),
         )}
       </View>
-    </View>
+    </ScrollView>
   );
 }
 
-function PinEntry({ onOk }: { onOk: () => void }) {
+function PinEntry({ title, subtitle, onOk, onCancel }: { title: string; subtitle: string; onOk: () => void; onCancel: () => void }) {
   const { pin } = useStore();
   const [err, setErr] = useState<string>();
-  return (
-    <Pad
-      title="منطقة ولي الأمر"
-      subtitle="اكتب الرقم السري"
-      error={err}
-      onComplete={(c) => (c === pin ? onOk() : setErr('الرقم السري غلط'))}
-    />
-  );
+  return <Pad title={title} subtitle={subtitle} error={err} onCancel={onCancel} onComplete={(c) => (c === pin ? onOk() : setErr('الرقم السري غلط'))} />;
 }
 
-function PinSetup({ onDone }: { onDone: () => void }) {
+/** New PIN, typed twice. */
+function PinSetup({ changing = false, onDone, onCancel }: { changing?: boolean; onDone: () => void; onCancel: () => void }) {
   const { setPin } = useStore();
   const [first, setFirst] = useState<string | null>(null);
   const [err, setErr] = useState<string>();
   if (!first)
-    return <Pad title="اعمل رقم سري" subtitle="٤ أرقام، عشان الأطفال ما يغيروش القنوات" onComplete={(c) => (setFirst(c), setErr(undefined))} error={err} />;
+    return (
+      <Pad
+        key="new"
+        title={changing ? 'اكتب الرقم السري الجديد' : 'اعمل رقم سري'}
+        subtitle="٤ أرقام، عشان الأطفال ما يغيروش القنوات"
+        onComplete={(c) => (setFirst(c), setErr(undefined))}
+        onCancel={onCancel}
+        error={err}
+      />
+    );
   return (
     <Pad
-      title="أكد الرقم السري"
+      key="again"
+      title="اكتبه مرة كمان للتأكيد"
+      onCancel={onCancel}
       onComplete={(c) => {
         if (c === first) {
           setPin(c);
@@ -108,59 +137,106 @@ function PinSetup({ onDone }: { onDone: () => void }) {
 
 // ---------------- channel management ----------------
 
-function Manage({ onChangePin }: { onChangePin: () => void }) {
-  const p = usePalette();
-  const insets = useSafeAreaInsets();
+function Manage() {
   const [tab, setTab] = useState<SegKey>('add');
+  // changing the PIN: the current one first, so an unlocked phone left on the table is not enough
+  const [pinStep, setPinStep] = useState<'current' | 'new' | null>(null);
+  const [pinChanged, setPinChanged] = useState(false);
+
+  if (pinStep === 'current') return <PinEntry title="تغيير الرقم السري" subtitle="اكتب الرقم السري الحالي" onOk={() => setPinStep('new')} onCancel={() => setPinStep(null)} />;
+  if (pinStep === 'new')
+    return (
+      <PinSetup
+        changing
+        onDone={() => {
+          setPinStep(null);
+          setPinChanged(true);
+        }}
+        onCancel={() => setPinStep(null)}
+      />
+    );
 
   return (
-    <View style={{ flex: 1, backgroundColor: p.bg, paddingTop: insets.top }}>
-      <View style={styles.header}>
-        <Pressable onPress={close} hitSlop={10}>
-          <MaterialCommunityIcons name="close" size={26} color={p.text} />
-        </Pressable>
-        <Text style={[styles.headerTitle, { color: p.text }]}>منطقة ولي الأمر</Text>
-        <Pressable onPress={close} hitSlop={10}>
-          <Text style={{ color: ACCENT, fontWeight: '700', fontSize: 15 }}>تم</Text>
-        </Pressable>
-      </View>
-
-      <Segments
-        value={tab}
-        onChange={setTab}
-        items={[
-          { key: 'add', label: 'إضافة', icon: 'magnify-plus-outline' },
-          { key: 'approved', label: 'المسموح', icon: 'shield-check-outline' },
-          { key: 'suggested', label: 'مقترحات', icon: 'star-shooting' },
-          { key: 'logs', label: 'السجل', icon: 'history' },
-        ]}
-      />
-      {tab === 'add' && <YouTubeSearch />}
-      {tab === 'approved' && <Approved onChangePin={onChangePin} />}
+    <View style={{ flex: 1, backgroundColor: K.sky }}>
+      {tab === 'add' && <YouTubeSearch barHeight={PARENT_BAR} />}
+      {tab === 'approved' && <Approved />}
       {tab === 'suggested' && <Suggested />}
       {tab === 'logs' && <Logs />}
+      {tab === 'settings' && (
+        <Settings
+          pinChanged={pinChanged}
+          onChangePin={() => {
+            setPinChanged(false);
+            setPinStep('current');
+          }}
+        />
+      )}
+      <TopChrome height={PARENT_BAR}>
+        <View style={styles.header}>
+          <RoundBtn icon="close" color={K.ink} onPress={close} label="إغلاق" />
+          <Segments
+            value={tab}
+            onChange={setTab}
+            items={[
+              { key: 'add', label: 'إضافة', icon: 'magnify-plus-outline' },
+              { key: 'approved', label: 'المسموح', icon: 'shield-check-outline' },
+              { key: 'suggested', label: 'مقترحات', icon: 'star-shooting' },
+              { key: 'logs', label: 'السجل', icon: 'history' },
+              { key: 'settings', label: 'الإعدادات', icon: 'cog-outline' },
+            ]}
+          />
+        </View>
+      </TopChrome>
     </View>
   );
 }
 
-function Approved({ onChangePin }: { onChangePin: () => void }) {
-  const p = usePalette();
+const PARENT_BAR = 62;
+
+/** A tab's page: the bar above it slides away while scrolling, so the list gets the whole screen. */
+function Page({ children }: { children: ReactNode }) {
   const insets = useSafeAreaInsets();
-  const { channels, playlists, videos, removeChannel, removePlaylist, removeVideo, childName, setChildName } = useStore();
+  const chrome = useChromeScroll();
+  return (
+    <ScrollView
+      contentContainerStyle={{ paddingHorizontal: 16, paddingTop: insets.top + PARENT_BAR + 14, paddingBottom: insets.bottom + 32, width: '100%', maxWidth: 860, alignSelf: 'center' }}
+      keyboardShouldPersistTaps="handled"
+      {...chrome}>
+      {children}
+    </ScrollView>
+  );
+}
+
+function Settings({ pinChanged, onChangePin }: { pinChanged: boolean; onChangePin: () => void }) {
+  const { childName, setChildName } = useStore();
+  return (
+    <Page>
+      <View style={[styles.card, softShadow]}>
+        <Text style={styles.cardTitle}>الرقم السري 🔐</Text>
+        <Text style={styles.cardText}>بيقفل منطقة ولي الأمر، عشان الطفل مايقدرش يضيف قنوات أو يشوف السجل.</Text>
+        <Pressable onPress={onChangePin} style={({ pressed }) => [styles.bigBtn, pressed && { transform: [{ scale: 0.97 }] }]}>
+          <MaterialCommunityIcons name="lock-reset" size={22} color="#fff" />
+          <Text style={styles.addBtnText}>تغيير الرقم السري</Text>
+        </Pressable>
+        {pinChanged && <Text style={styles.done}>تمام، الرقم السري اتغيّر ✅</Text>}
+      </View>
+
+      <View style={[styles.card, softShadow]}>
+        <Text style={styles.cardTitle}>اسم الطفل 👧🧒</Text>
+        <TextInput value={childName} onChangeText={setChildName} placeholder="مثلاً: ليلى" placeholderTextColor={K.inkSoft} style={[styles.input, styles.nameInput, { backgroundColor: K.sky, color: K.ink }]} />
+        <Text style={[styles.cardText, { marginTop: 6 }]}>هيظهر في الصفحة الرئيسية: «أهلاً يا {childName.trim() || '...'} 👋»</Text>
+      </View>
+    </Page>
+  );
+}
+
+function Approved() {
+  const p = usePalette();
+  const { channels, playlists, videos, removeChannel, removePlaylist, removeVideo } = useStore();
   const nothing = !channels.length && !playlists.length && !videos.length;
 
   return (
-    <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: insets.bottom + 32 }} keyboardShouldPersistTaps="handled">
-      <Text style={[styles.section, { color: p.text, marginTop: 4 }]}>اسم الطفل 👧🧒</Text>
-      <TextInput
-        value={childName}
-        onChangeText={setChildName}
-        placeholder="مثلاً: ليلى"
-        placeholderTextColor={p.textSecondary}
-        style={[styles.input, styles.nameInput, { backgroundColor: p.chip, color: p.text }]}
-      />
-      <Text style={[styles.label, { color: p.textSecondary, marginTop: 6 }]}>هيظهر في الصفحة الرئيسية: «أهلاً يا {childName.trim() || '...'} 👋»</Text>
-
+    <Page>
       {nothing && <Text style={[styles.section, { color: p.text }]}>لسه مفيش حاجة مضافة. روح لـ «إضافة» أو «مقترحات» ✨</Text>}
 
       {channels.length > 0 && <Text style={[styles.section, { color: p.text }]}>📺 القنوات ({channels.length})</Text>}
@@ -196,12 +272,7 @@ function Approved({ onChangePin }: { onChangePin: () => void }) {
           الطفل هيشوف اللي في القائمة دي بس. الاقتراحات والبحث بيكونوا منها، ومفيش أي زرار يفتح يوتيوب برّه التطبيق.
         </Text>
       </View>
-
-      <Pressable onPress={onChangePin} style={styles.linkRow}>
-        <MaterialCommunityIcons name="lock-reset" size={22} color={p.text} />
-        <Text style={{ color: p.text, fontSize: 15 }}>تغيير الرقم السري</Text>
-      </Pressable>
-    </ScrollView>
+    </Page>
   );
 
   function Row({ title, sub, left, onRemove }: { title: string; sub: string; left: ReactNode; onRemove: () => void }) {
@@ -225,7 +296,7 @@ function Approved({ onChangePin }: { onChangePin: () => void }) {
 function Logs() {
   const [which, setWhich] = useState<'watch' | 'search'>('watch');
   return (
-    <View style={{ flex: 1 }}>
+    <Page key={which}>
       <View style={styles.logToggle}>
         {(
           [
@@ -239,7 +310,7 @@ function Logs() {
         ))}
       </View>
       {which === 'watch' ? <WatchLog /> : <SearchLog />}
-    </View>
+    </Page>
   );
 }
 
@@ -255,7 +326,6 @@ const CATS = [
 
 function Suggested() {
   const p = usePalette();
-  const insets = useSafeAreaInsets();
   const { channels, addChannel, removeChannel } = useStore();
   const [cat, setCat] = useState('arabic');
   const have = new Set(channels.map((c) => c.id));
@@ -263,9 +333,10 @@ function Suggested() {
   const missing = list.filter((c) => !have.has(c.id));
 
   return (
-    <View style={{ flex: 1 }}>
-      <Chips chips={CATS} value={cat} onChange={setCat} />
-      <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: insets.bottom + 32 }}>
+    <Page>
+        <View style={{ marginHorizontal: -16 }}>
+          <Chips chips={CATS} value={cat} onChange={setCat} />
+        </View>
         <Text style={[styles.label, { color: p.textSecondary }]}>
           قنوات رسمية معروفة ومناسبة للأطفال، اخترناها وراجعناها. برضه يُفضّل تبص على القناة قبل ما تضيفها.
         </Text>
@@ -298,8 +369,7 @@ function Suggested() {
             </View>
           );
         })}
-      </ScrollView>
-    </View>
+    </Page>
   );
 }
 
@@ -320,11 +390,10 @@ function groupByDay<T extends { at: number }>(rows: T[]) {
 
 function WatchLog() {
   const p = usePalette();
-  const insets = useSafeAreaInsets();
   const { watchLog } = useStore();
   if (!watchLog.length) return <EmptyLog text="لسه مفيش فيديوهات اتشافت" />;
   return (
-    <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: insets.bottom + 32 }}>
+    <View>
       <Text style={[styles.label, { color: p.textSecondary }]}>{watchLog.length} مرة مشاهدة • السجل ده بيظهر لولي الأمر بس ومش بيتمسح</Text>
       {groupByDay(watchLog).map((g) => (
         <View key={g.day}>
@@ -344,17 +413,16 @@ function WatchLog() {
           ))}
         </View>
       ))}
-    </ScrollView>
+    </View>
   );
 }
 
 function SearchLog() {
   const p = usePalette();
-  const insets = useSafeAreaInsets();
   const { searchLog } = useStore();
   if (!searchLog.length) return <EmptyLog text="لسه مفيش عمليات بحث" />;
   return (
-    <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: insets.bottom + 32 }}>
+    <View>
       <Text style={[styles.label, { color: p.textSecondary }]}>{searchLog.length} عملية بحث • السجل ده بيظهر لولي الأمر بس ومش بيتمسح</Text>
       {groupByDay(searchLog).map((g) => (
         <View key={g.day}>
@@ -372,7 +440,7 @@ function SearchLog() {
           ))}
         </View>
       ))}
-    </ScrollView>
+    </View>
   );
 }
 
@@ -386,7 +454,7 @@ function EmptyLog({ text }: { text: string }) {
   );
 }
 
-type SegKey = 'add' | 'approved' | 'suggested' | 'logs';
+type SegKey = 'add' | 'approved' | 'suggested' | 'logs' | 'settings';
 function Segments({
   value,
   onChange,
@@ -396,14 +464,15 @@ function Segments({
   onChange: (k: SegKey) => void;
   items: { key: SegKey; label: string; icon: keyof typeof MaterialCommunityIcons.glyphMap }[];
 }) {
+  const { wide } = useLayout();
   return (
-    <View style={[styles.segWrap, softShadow]}>
+    <View role="tablist" style={[styles.segWrap, softShadow]}>
       {items.map((it) => {
         const on = it.key === value;
         return (
-          <Pressable key={it.key} onPress={() => onChange(it.key)} style={[styles.seg, on && { backgroundColor: K.pinkDeep }]}>
+          <Pressable key={it.key} role="tab" aria-selected={on} onPress={() => onChange(it.key)} style={[styles.seg, wide && styles.segWide, on && { backgroundColor: K.pinkDeep }]}>
             <MaterialCommunityIcons name={it.icon} size={17} color={on ? '#fff' : K.inkSoft} />
-            <Text style={{ color: on ? '#fff' : K.inkSoft, fontWeight: '700', fontSize: 13 }} numberOfLines={1}>
+            <Text style={{ color: on ? '#fff' : K.inkSoft, fontWeight: '700', fontSize: wide ? 14 : 11.5, lineHeight: wide ? 20 : 15 }} numberOfLines={1}>
               {it.label}
             </Text>
           </Pressable>
@@ -414,7 +483,7 @@ function Segments({
 }
 
 const styles = StyleSheet.create({
-  padWrap: { flex: 1, alignItems: 'center', gap: 10, paddingHorizontal: 24 },
+  padWrap: { flexGrow: 1, alignItems: 'center', gap: 10, paddingHorizontal: 24 },
   closeBtn: { alignSelf: 'flex-start', marginBottom: 16 },
   lockBubble: { width: 92, height: 92, borderRadius: 46, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
   padTitle: { fontSize: 22, fontWeight: '800' },
@@ -423,29 +492,30 @@ const styles = StyleSheet.create({
   keys: { flexDirection: 'row', flexWrap: 'wrap', width: 264, gap: 12, justifyContent: 'center', marginTop: 8 },
   key: { width: 76, height: 64, borderRadius: 32, alignItems: 'center', justifyContent: 'center' },
   keyText: { fontSize: 26, fontWeight: '500' },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, height: 52 },
-  headerTitle: { fontSize: 17, fontWeight: '700' },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, height: PARENT_BAR },
+  card: { backgroundColor: '#fff', borderRadius: 24, padding: 18, marginBottom: 14 },
+  cardTitle: { fontSize: 18, fontWeight: '800', color: K.ink, marginBottom: 4 },
+  cardText: { fontSize: 14, color: K.inkSoft, lineHeight: 21 },
+  bigBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: K.pinkDeep, borderRadius: 24, height: 48, marginTop: 14 },
+  done: { color: '#1E9E72', fontWeight: '700', fontSize: 15, textAlign: 'center', marginTop: 10 },
   label: { fontSize: 13.5, marginBottom: 8, lineHeight: 20 },
   nameInput: { flex: 0, textAlign: 'right', direction: 'rtl', fontFamily: FONT.semibold, fontSize: 17 } as object,
-  addRow: { flexDirection: 'row', gap: 8 },
   input: { flex: 1, height: 44, borderRadius: 10, paddingHorizontal: 12, fontSize: 15, textAlign: 'left', direction: 'ltr' } as object,
-  addBtn: { backgroundColor: ACCENT, borderRadius: 10, paddingHorizontal: 18, alignItems: 'center', justifyContent: 'center', minHeight: 44 },
   addBtnText: { color: '#fff', fontWeight: '700', fontSize: 15 },
-  found: { flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, borderRadius: 12, padding: 12, marginTop: 12 },
-  section: { fontSize: 17, fontWeight: '700', marginTop: 28, marginBottom: 6 },
+  section: { fontSize: 17, fontWeight: '700', marginTop: 14, marginBottom: 6 },
   chRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth },
   note: { flexDirection: 'row', gap: 10, padding: 12, borderRadius: 12, marginTop: 24 },
   addAll: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: K.blueDeep, borderRadius: 14, height: 44, marginBottom: 12 },
   sugRow: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#fff', borderRadius: 18, padding: 10, marginBottom: 8 },
   sugBtn: { flexDirection: 'row', alignItems: 'center', gap: 3, borderRadius: 16, paddingHorizontal: 12, height: 34 },
-  segWrap: { flexDirection: 'row', backgroundColor: '#fff', borderRadius: 22, padding: 4, marginHorizontal: 16, marginBottom: 4, gap: 4 },
-  seg: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, height: 36, borderRadius: 18 },
+  segWrap: { flex: 1, maxWidth: 760, flexDirection: 'row', backgroundColor: '#fff', borderRadius: 20, padding: 3, gap: 2 },
+  seg: { flex: 1, alignItems: 'center', justifyContent: 'center', height: 42, borderRadius: 17 },
+  segWide: { flexDirection: 'row', gap: 6 },
   day: { fontSize: 15, fontWeight: '800', marginTop: 14, marginBottom: 8 },
   logRow: { flexDirection: 'row', gap: 10, alignItems: 'center', backgroundColor: '#fff', borderRadius: 16, padding: 6, marginBottom: 8 },
   rowThumb: { width: 72, aspectRatio: 16 / 9, borderRadius: 8 },
-  logToggle: { flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingTop: 10 },
+  logToggle: { flexDirection: 'row', gap: 8, marginBottom: 12 },
   logBtn: { paddingHorizontal: 14, height: 34, borderRadius: 17, justifyContent: 'center', backgroundColor: '#fff' },
   logThumb: { width: 104, aspectRatio: 16 / 9, borderRadius: 10 },
   searchRow: { flexDirection: 'row', gap: 8, alignItems: 'center', backgroundColor: '#fff', borderRadius: 16, paddingHorizontal: 12, height: 48, marginBottom: 8 },
-  linkRow: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 18 },
 });

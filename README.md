@@ -9,25 +9,30 @@ A safe, cute video app for kids. It looks and feels like a familiar video app (h
 ## الفكرة بالعربي
 
 - ولي الأمر **يدوّر في يوتيوب نفسه** (بالوضع المقيّد) باسم فيديو أو قناة، ويضيف **فيديو واحد بس** أو **القناة كلها** أو **قائمة تشغيل كاملة**، ويقدر يتفرج على الفيديو الأول قبل ما يضيفه. ولصق اللينكات شغال برضه.
-- أو يختار من **١٠٧ قناة مقترحة** متراجعة.
+- أو يختار من **٩٨ قناة مقترحة** متراجعة.
 - الطفل بيشوف فيديوهات القنوات دي بس: الرئيسية، البحث، والاقتراحات كلها من نفس القنوات.
 - المشغّل هو مشغّل يوتيوب الرسمي (IFrame) لكن من غير أزرار يوتيوب، وفوقه طبقة بتمنع أي ضغطة توصل ليوتيوب، فالطفل مايقدرش يخرج من التطبيق.
 - **سجل المشاهدة وسجل البحث** بيظهروا لولي الأمر بس (ورا الرقم السري)، ومافيش زرار لمسحهم.
 
 ## Features
 
-| Kid side | Parent side (PIN-protected) |
-| --- | --- |
-| "Hi <name> 👋" home on a dreamy sky with drifting clouds | 4-digit PIN |
-| | **Search YouTube** (Restricted Mode) by video or channel name, or paste any channel / video / playlist link |
-| | Approve **one video**, a **whole channel**, or a **whole playlist**; preview a video before approving; ✓ marks verified channels |
-| Candy-coloured filter chips (all / new / per channel / per playlist) | Approved list with delete buttons |
-| Player with custom controls: tap, double-tap ±10s, scrub bar | 107 hand-picked, verified channels in 5 categories, one-tap add or "add all" |
-| Swipe **up** on the video → fullscreen; swipe up again → suggestions tray | Child's name for the greeting |
-| Swipe **down** → leave fullscreen / close the video | **Watch history** and **search history**: parent-only, cannot be cleared from the app |
-| "Up next" countdown at the end (replaces YouTube's end screen) | |
-| Search, but only inside approved channels | |
-| Saved videos | |
+**Kid side**
+
+- **Home**: "أهلاً يا <name> 👋", a row of channel pictures, then an endless mix of every approved channel, one video from each in turn.
+- **Shorts**: kept apart from normal videos, in their own tab. Swipe up and down (or use the arrows) in a full-height player.
+- **Channels**: a shelf of big round pictures with how many new videos each has. A channel's page has **New / All / Most popular / Shorts**, up to about 100 videos in each.
+- **Search** only inside approved channels, and forgiving: typos, half words, Arabic spelling variants, and names written in the other alphabet ("بيبا بيج" finds *Peppa Pig*). Channels show up in the results too.
+- **Videos carry on where the child stopped**, after fullscreen, leaving the page or closing the app. A bar on each picture shows how far they got.
+- Player: tap, double-tap ±10s, a wide scrub bar; swipe up for fullscreen, again for suggestions; swipe down to leave. "Up next" countdown at the end.
+- The bars slide away while scrolling so the videos get the whole screen; wide screens use a side rail instead of a bottom bar.
+- Saved videos.
+
+**Parent side** (4-digit PIN, changeable in **Settings**)
+
+- **Add**: search YouTube itself (Restricted Mode) or paste a channel / video / playlist link. Approve one video, a whole channel or a whole playlist, with a preview first. ✓ marks verified channels.
+- **Approved**: everything added so far, with delete buttons.
+- **Suggested**: 98 hand-picked channels in 5 categories.
+- **History**: what was watched and what was searched. Parents only, and there is no button to clear it.
 
 ## How it works
 
@@ -35,24 +40,27 @@ A safe, cute video app for kids. It looks and feels like a familiar video app (h
  Expo app (iOS / Android / Web)                Cloudflare Worker  (worker/)
  ─────────────────────────────                 ───────────────────────────
  channels, PIN, logs: on device  ──/api/feed──▶ reads each approved channel's public RSS feed
+ channel page                    ──/api/channel▶ up to ~100 videos of one section (new, popular, Shorts)
                                  ──/api/resolve▶ turns @handle / URL / video link into a channel
  parent search                   ──/api/search─▶ YouTube search in Restricted Mode (videos / channels / playlists)
  player (WebView / iframe)       ──/player────▶ page hosting YouTube's IFrame player (no YT controls)
                                                + serves the web build (dist/)
 ```
 
-- **No YouTube API key is needed.** Channel feeds come from YouTube's public RSS; search results and playlists are read from YouTube's pages (`worker/src/youtube.ts`). If YouTube changes those pages, that file is the one place to update. Optionally set a `YT_API_KEY` secret on the Worker (`npx wrangler secret put YT_API_KEY` inside `worker/`) to add video durations.
+- **No YouTube API key is needed.** The newest videos come from YouTube's public RSS; channel pages, search results and playlists are read from YouTube's pages (`worker/src/youtube.ts`). If YouTube changes those pages, that file is the one place to update. Optionally set a `YT_API_KEY` secret on the Worker (`npx wrangler secret put YT_API_KEY` inside `worker/`) to add video durations.
 - **Videos are played with YouTube's official embedded player**, so playback and ads stay within YouTube's terms.
 - Safety in the player: YouTube's controls are off (`controls=0`), a transparent layer catches every touch, and on mobile the WebView refuses to navigate anywhere outside the player.
-- Some videos (most often **Shorts**) don't allow embedding. When one fails, the app shows a friendly message, skips to the next video and hides that video from then on.
+- If a video won't play, the app shows a friendly message, moves to the next one and hides that video for a few hours. After three failures in a row it stops, since that means the connection is the problem.
 
 ## Project layout
 
 ```
 src/app/            screens (Expo Router)
-  (tabs)/           Home, Channels, Me
+  (tabs)/           Home, Shorts, Channels, Me
   watch/[id].tsx    player screen
-  channel/[id].tsx  channel page
+  shorts/[id].tsx   swipeable Shorts player
+  playlist/[id].tsx an approved playlist
+  channel/[id].tsx  channel page (new / all / popular / Shorts)
   search.tsx        search inside approved channels
   parent/           PIN, channels, suggestions, watch + search logs
 src/components/     UI (logo, sky & clouds, cards, chips, player)

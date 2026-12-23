@@ -8,7 +8,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Logo } from '@/components/Logo';
 import { Sky } from '@/components/Sky';
 import { MiniCard } from '@/components/VideoCard';
+import { openVideo } from '@/lib/open';
 import { useStore } from '@/lib/store';
+import { TAB_BAR_HEIGHT } from '@/lib/useColumns';
 import { usePalette } from '@/lib/theme';
 import type { Video } from '@/lib/types';
 
@@ -19,10 +21,9 @@ export default function You() {
   const pick = (ids: string[]) => ids.map((id) => videosById.get(id)).filter(Boolean) as Video[];
   const sav = pick(saved);
 
-  const open = (v: Video) => router.push({ pathname: '/watch/[id]', params: { id: v.id } });
 
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: p.bg }} contentContainerStyle={{ paddingBottom: 32 }}>
+    <ScrollView style={{ flex: 1, backgroundColor: p.bg }} contentContainerStyle={{ paddingBottom: insets.bottom + TAB_BAR_HEIGHT + 24 }}>
       <View style={[styles.head, { paddingTop: insets.top + 12 }]}>
         <Sky height={insets.top + 150} />
         <Logo size={34} />
@@ -31,7 +32,7 @@ export default function You() {
       </View>
 
       <Section title="المحفوظة 💖" />
-      <Shelf videos={sav} onPick={open} emptyText="اضغط «حفظ» تحت أي فيديو عشان يظهر هنا" />
+      <Shelf videos={sav} onPick={openVideo} emptyText="اضغط «حفظ» تحت أي فيديو عشان يظهر هنا" />
 
       <View style={[styles.sep, { backgroundColor: p.border }]} />
       <Row icon="shield-lock-outline" label="إعدادات ولي الأمر" onPress={() => router.push('/parent')} />

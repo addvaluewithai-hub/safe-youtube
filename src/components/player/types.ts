@@ -11,5 +11,7 @@ export type SurfaceHandle = { send: (c: PlayerCmd) => void };
 
 export type SurfaceProps = {
   videoId: string;
+  /** second to start from; must not change while the player is on screen, or it would reload */
+  startAt?: number;
   onMessage: (m: PlayerMsg) => void;
 };

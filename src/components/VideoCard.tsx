@@ -1,17 +1,19 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
-import { router } from 'expo-router';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Text } from '@/components/Text';
 import { clock, formatViews, timeAgo } from '@/lib/format';
+import { openChannel, openVideo } from '@/lib/open';
+import { useProgress } from '@/lib/progress';
 import { useStore } from '@/lib/store';
 import { CANDY, K, softShadow, usePalette } from '@/lib/theme';
 import type { Video } from '@/lib/types';
 
 import { Avatar } from './Avatar';
 
-export function Thumbnail({ video, radius = 18, progress }: { video: Video; radius?: number; progress?: number }) {
+export function Thumbnail({ video, radius = 18 }: { video: Video; radius?: number }) {
+  const progress = useProgress(video.id);
   return (
     <View style={{ aspectRatio: 16 / 9, borderRadius: radius, overflow: 'hidden', backgroundColor: K.blue }}>
       <Image source={{ uri: video.thumbnail }} style={StyleSheet.absoluteFill} contentFit="cover" transition={200} />
@@ -20,15 +22,14 @@ export function Thumbnail({ video, radius = 18, progress }: { video: Video; radi
           <Text style={styles.durationText}>{clock(video.duration)}</Text>
         </View>
       ) : null}
-      {video.short ? (
-        <View style={styles.shortBadge}>
-          <Text style={styles.durationText}>⚡ قصير</Text>
-        </View>
-      ) : null}
-      {progress ? (
+      {progress >= 1 ? (
         <View style={styles.watched}>
           <MaterialCommunityIcons name="check-circle" size={14} color="#fff" />
           <Text style={styles.watchedText}>شفته</Text>
+        </View>
+      ) : progress > 0 ? (
+        <View style={styles.bar}>
+          <View style={[styles.barFill, { width: `${progress * 100}%` }]} />
         </View>
       ) : null}
     </View>
@@ -36,19 +37,19 @@ export function Thumbnail({ video, radius = 18, progress }: { video: Video; radi
 }
 
 /** Puffy feed card: rounded thumbnail on a white "cloud" card, YouTube-style meta row underneath. */
-export function VideoCard({ video, onPress, watched, index = 0 }: { video: Video; onPress?: () => void; rounded?: boolean; watched?: boolean; index?: number }) {
+export function VideoCard({ video, onPress, index = 0 }: { video: Video; onPress?: () => void; index?: number }) {
   const p = usePalette();
   const { channelsById } = useStore();
   const ch = channelsById.get(video.channelId);
-  const open = onPress ?? (() => router.push({ pathname: '/watch/[id]', params: { id: video.id } }));
+  const open = onPress ?? (() => openVideo(video));
   // the channel page only exists for approved channels (not for a single video or a playlist's video)
-  const openChannel = ch ? () => router.push({ pathname: '/channel/[id]', params: { id: video.channelId } }) : open;
+  const onAvatar = ch ? () => openChannel(video.channelId) : open;
 
   return (
     <Pressable onPress={open} style={({ pressed }) => [styles.card, softShadow, pressed && { transform: [{ scale: 0.98 }] }]}>
-      <Thumbnail video={video} progress={watched ? 1 : undefined} />
+      <Thumbnail video={video} />
       <View style={styles.meta}>
-        <Pressable hitSlop={6} onPress={openChannel}>
+        <Pressable hitSlop={6} onPress={onAvatar}>
           <View style={[styles.ring, { borderColor: CANDY[index % CANDY.length] }]}>
             <Avatar uri={ch?.avatar || video.channelAvatar} name={video.channelTitle} size={36} />
           </View>
@@ -111,8 +112,10 @@ const styles = StyleSheet.create({
   ring: { borderWidth: 2.5, borderRadius: 22, padding: 1.5 },
   title: { fontSize: 15.5, fontWeight: '700', lineHeight: 22 },
   sub: { fontSize: 12.5, marginTop: 1 },
-  duration: { position: 'absolute', bottom: 8, right: 8, backgroundColor: K.pinkDeep, borderRadius: 10, paddingHorizontal: 7, paddingVertical: 1 },
-  shortBadge: { position: 'absolute', bottom: 8, left: 8, backgroundColor: K.blueDeep, borderRadius: 10, paddingHorizontal: 7, paddingVertical: 1 },
+  duration: { position: 'absolute', bottom: 10, right: 8, backgroundColor: K.pinkDeep, borderRadius: 10, paddingHorizontal: 7, paddingVertical: 1 },
+  // where the child stopped; runs left to right like the player's own bar
+  bar: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 5, backgroundColor: 'rgba(255,255,255,0.75)', direction: 'ltr' },
+  barFill: { height: 5, backgroundColor: K.pinkDeep, borderTopRightRadius: 3, borderBottomRightRadius: 3 },
   durationText: { color: '#fff', fontSize: 12, fontWeight: '700' },
   watched: { position: 'absolute', top: 8, left: 8, flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: 'rgba(45,190,140,0.95)', borderRadius: 10, paddingHorizontal: 7, paddingVertical: 1 },
   watchedText: { color: '#fff', fontSize: 11.5, fontWeight: '700' },

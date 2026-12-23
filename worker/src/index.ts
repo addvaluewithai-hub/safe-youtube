@@ -6,8 +6,10 @@
  * - GET  /api/search?q=..&type=all|video|channel|playlist
  *        -> { items: SearchItem[] }  YouTube search in Restricted Mode, or details for a pasted link
  * - GET  /api/feed?ids=UC..,UC..&pl=PL..,PL..
- *        -> { videos: Video[] }  latest videos of approved channels + videos of approved playlists
- * - GET  /player?v=<videoId>       -> HTML page hosting the YouTube IFrame player with no controls.
+ *        -> { videos: Video[] }  latest videos + Shorts of approved channels, and videos of approved playlists
+ * - GET  /api/channel?id=UC..&list=latest|popular|shorts
+ *        -> { videos: Video[] }  up to ~100 videos of one channel, for the channel page
+ * - GET  /player?v=<videoId>&t=<sec> -> HTML page hosting the YouTube IFrame player with no controls.
  *        The app puts its own controls on top, so kids can't tap through to YouTube.
  * - everything else                -> static web build (Expo web export in ../dist)
  *
@@ -20,7 +22,22 @@ export interface Env {
   YT_API_KEY?: string;
 }
 
-import { CHANNEL_ID_RE, PLAYLIST_ID_RE, VIDEO_ID_RE, fetchYT, oembed, playlistVideos, search, videoInfo, type SearchItem, type Video } from './youtube';
+import {
+  CHANNEL_ID_RE,
+  CHANNEL_LISTS,
+  PLAYLIST_ID_RE,
+  VIDEO_ID_RE,
+  fetchYT,
+  listId,
+  listPage,
+  oembed,
+  playlistVideos,
+  search,
+  videoInfo,
+  type ChannelList,
+  type SearchItem,
+  type Video,
+} from './youtube';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -148,16 +165,17 @@ function parseFeed(xml: string): Video[] {
     .map((e) => {
       const id = tag(e, 'yt:videoId');
       const views = attr(e, 'media:statistics', 'views');
+      const short = /href="https:\/\/www\.youtube\.com\/shorts\//.test(e);
       return {
         id,
         title: tag(e, 'media:title') || tag(e, 'title'),
         channelId: tag(e, 'yt:channelId').replace(/^(?!UC)/, 'UC'),
         channelTitle: tag(e, 'name') || channelTitle,
         published: tag(e, 'published'),
-        thumbnail: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
+        thumbnail: `https://i.ytimg.com/vi/${id}/${short ? 'oar2' : 'hqdefault'}.jpg`,
         views: views ? Number(views) : null,
         description: tag(e, 'media:description').slice(0, 600),
-        short: /href="https:\/\/www\.youtube\.com\/shorts\//.test(e),
+        short,
       };
     })
     .filter((v) => VIDEO_ID_RE.test(v.id));
@@ -193,8 +211,12 @@ async function addDurations(videos: Video[], key: string) {
 }
 
 async function feed(ids: string[], playlists: string[], env: Env) {
+  // The plain channel feed is 15 items with Shorts mixed in, which can leave only a handful of normal
+  // videos. Asking for the two lists separately gives 15 of each.
   const results = await Promise.all(
     ids.map(async (id) => {
+      const [long, shorts] = await Promise.all([rssList(listId(id, 'latest')), rssList(listId(id, 'shorts'))]);
+      if (long.length || shorts.length) return [...long, ...shorts];
       const xml = await fetchText(`https://www.youtube.com/feeds/videos.xml?channel_id=${id}`, 900);
       return xml ? parseFeed(xml) : [];
     }),
@@ -218,6 +240,32 @@ async function feed(ids: string[], playlists: string[], env: Env) {
   videos.sort((a, b) => b.published.localeCompare(a.published));
   if (env.YT_API_KEY) await addDurations(videos, env.YT_API_KEY);
   return videos;
+}
+
+async function rssList(playlistId: string): Promise<Video[]> {
+  const xml = await fetchText(`https://www.youtube.com/feeds/videos.xml?playlist_id=${playlistId}`, 900);
+  return xml ? parseFeed(xml) : [];
+}
+
+/** One section of a channel's page. null = YouTube couldn't be reached (so the app can offer a retry). */
+async function channelVideos(id: string, kind: ChannelList): Promise<Video[] | null> {
+  const list = listId(id, kind);
+  const [recent, page] = await Promise.all([rssList(list), listPage(list).catch(() => [] as Video[])]);
+  if (!recent.length && !page.length) {
+    const xml = await fetchText(`https://www.youtube.com/feeds/videos.xml?channel_id=${id}`, 900);
+    if (!xml) return null;
+    return parseFeed(xml).filter((v) => v.short === (kind === 'shorts'));
+  }
+  // the page has more videos and durations; RSS has exact dates, descriptions and anything newer than the cached page
+  const exact = new Map(recent.map((v) => [v.id, v]));
+  const onPage = new Set(page.map((v) => v.id));
+  const merged = page.map((v) => {
+    const r = exact.get(v.id);
+    return r ? { ...v, ...r, duration: v.duration, thumbnail: v.thumbnail, noDate: false } : v;
+  });
+  const extra = recent.filter((v) => !onPage.has(v.id));
+  const videos = kind === 'popular' ? [...merged, ...extra] : [...extra, ...merged];
+  return videos.map((v) => ({ ...v, channelId: id, playlistId: undefined }));
 }
 
 // ---------- search / pasted links ----------
@@ -290,6 +338,8 @@ function playerPage(videoId: string): string {
 <div id="p"></div><div id="shield"></div>
 <script>
   var player, timer;
+  // where to resume from, in seconds
+  var startAt = Math.max(0, parseInt(new URLSearchParams(location.search).get('t'), 10) || 0);
   function send(msg){
     msg.source = 'tvkids-player';
     var s = JSON.stringify(msg);
@@ -306,7 +356,7 @@ function playerPage(videoId: string): string {
       videoId: ${JSON.stringify(videoId)},
       host: 'https://www.youtube-nocookie.com',
       playerVars: { autoplay:1, controls:0, disablekb:1, fs:0, iv_load_policy:3, modestbranding:1,
-                    playsinline:1, rel:0, cc_load_policy:0, origin: location.origin },
+                    playsinline:1, rel:0, cc_load_policy:0, start: startAt, origin: location.origin },
       events: {
         onReady: function(){ player.playVideo(); send({type:'ready', duration: player.getDuration()}); timer = setInterval(tick, 250); },
         onStateChange: function(e){ send({type:'state', state: e.data}); tick(); },
@@ -349,11 +399,19 @@ export default {
 
       if (url.pathname === '/api/feed') {
         const list = (k: string, re: RegExp) => [...new Set((url.searchParams.get(k) ?? '').split(',').filter((x) => re.test(x)))];
-        // keep each request well under the Workers subrequest limit; the app splits bigger lists
-        const ids = list('ids', CHANNEL_ID_RE).slice(0, 40);
-        const pl = list('pl', PLAYLIST_ID_RE).slice(0, Math.max(0, 40 - ids.length));
+        // a channel costs up to 3 subrequests; stay under the Workers limit of 50. The app splits bigger lists.
+        const ids = list('ids', CHANNEL_ID_RE).slice(0, 16);
+        const pl = list('pl', PLAYLIST_ID_RE).slice(0, 16 - ids.length);
         if (!ids.length && !pl.length) return json({ videos: [] });
         return json({ videos: await feed(ids, pl, env) }, 200, 300);
+      }
+
+      if (url.pathname === '/api/channel') {
+        const id = url.searchParams.get('id') ?? '';
+        const kind = url.searchParams.get('list') ?? 'latest';
+        if (!CHANNEL_ID_RE.test(id) || !Object.hasOwn(CHANNEL_LISTS, kind)) return json({ error: 'bad request' }, 400);
+        const videos = await channelVideos(id, kind as ChannelList);
+        return videos ? json({ videos }, 200, 300) : json({ error: 'unavailable' }, 502);
       }
 
       if (url.pathname === '/api/search') {

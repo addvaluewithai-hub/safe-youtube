@@ -1,8 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
-import { fetchFeed } from './api';
-import type { Channel, Playlist, SearchEntry, Video, WatchEntry } from './types';
+import { fetchChannelList, fetchFeed, resolveChannel } from './api';
+import { loadProgress } from './progress';
+import type { Channel, ChannelList, Playlist, SearchEntry, Video, WatchEntry } from './types';
 
 type Persisted = {
   channels: Channel[];
@@ -16,12 +17,24 @@ type Persisted = {
   watchLog: WatchEntry[]; // parent-only, newest first, never cleared from the UI
   searchLog: SearchEntry[]; // parent-only, newest first, never cleared from the UI
   saved: string[];
-  /** videos YouTube refused to play in the embedded player; hidden from now on */
-  broken: string[];
-  feed: Video[];
+  /** watched or saved videos that may have dropped out of the feed since; kept so they can still be opened */
+  kept: Video[];
+  /** videos that wouldn't play, and when. Hidden for a while only: a bad connection fails the same way. */
+  failed: Record<string, number>;
 };
 
+/** videos of the channels' own pages, loaded when needed and never written to disk */
+type Library = Record<string, Partial<Record<ChannelList, Video[]>>>;
+
 type Store = Persisted & {
+  /** newest normal videos of everything approved */
+  feed: Video[];
+  /** newest Shorts of everything approved; never mixed into the feed */
+  shorts: Video[];
+  library: Library;
+  loadList: (channelId: string, list: ChannelList) => Promise<Video[]>;
+  /** when the app was opened: "new" is measured from here, so nothing jumps around while it's in use */
+  openedAt: number;
   ready: boolean;
   loading: boolean;
   error: string | null;
@@ -38,7 +51,7 @@ type Store = Persisted & {
   setChildName: (name: string) => void;
   markWatched: (v: Video) => void;
   logSearch: (q: string, results: number) => void;
-  toggleSaved: (id: string) => void;
+  toggleSaved: (v: Video) => void;
   markBroken: (id: string) => void;
 };
 
@@ -54,11 +67,19 @@ type Actions = Pick<
 >;
 
 const KEY = 'tvkids:v1';
-const empty: Persisted = { channels: [], playlists: [], videos: [], pin: null, childName: '', history: [], watchLog: [], searchLog: [], saved: [], broken: [], feed: [] };
+// the feed can be big, so it has its own key: if the browser runs out of room, the PIN, channels and logs are still saved
+const FEED_KEY = 'tvkids:feed:v1';
+const HIDE_FAILED_FOR = 6 * 3600 * 1000;
+const empty: Persisted = { channels: [], playlists: [], videos: [], pin: null, childName: '', history: [], watchLog: [], searchLog: [], saved: [], kept: [], failed: {} };
+const keep = (list: Video[], v: Video) => [v, ...list.filter((x) => x.id !== v.id)].slice(0, 300);
 const Ctx = createContext<Store | null>(null);
 
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<Persisted>(empty);
+  const [latest, setLatest] = useState<Video[]>([]);
+  const [library, setLibrary] = useState<Library>({});
+  // when the app opened; good enough to decide which failed videos are still hidden
+  const [now] = useState(() => Date.now());
   const [ready, setReady] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -68,8 +89,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [state.channels, state.playlists]);
 
   useEffect(() => {
-    AsyncStorage.getItem(KEY)
-      .then((raw) => raw && setState({ ...empty, ...JSON.parse(raw) }))
+    Promise.all([AsyncStorage.getItem(KEY), AsyncStorage.getItem(FEED_KEY), loadProgress()])
+      .then(([raw, rawFeed]) => {
+        // `feed` and `broken` were stored here by the first version. `broken` hid videos for good after one
+        // failure (Shorts above all), so it is dropped and those videos come back.
+        const { feed: oldFeed, broken: _broken, ...saved } = raw ? JSON.parse(raw) : {};
+        setState({ ...empty, ...saved });
+        setLatest(rawFeed ? JSON.parse(rawFeed) : oldFeed ?? []);
+      })
       .catch(() => {})
       .finally(() => setReady(true));
   }, []);
@@ -78,13 +105,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (ready) AsyncStorage.setItem(KEY, JSON.stringify(state)).catch(() => {});
   }, [state, ready]);
 
+  const pending = useRef(new Map<string, Promise<Video[]>>());
   const refresh = useCallback(async () => {
+    pending.current.clear(); // channel pages load afresh next time too
     const { channels, playlists } = sourcesRef.current;
     setLoading(true);
     setError(null);
     try {
       const videos = await fetchFeed(channels, playlists);
-      setState((s) => ({ ...s, feed: videos }));
+      setLatest(videos);
+      const slim = videos.slice(0, 600).map((v) => ({ ...v, description: v.description.slice(0, 120) }));
+      AsyncStorage.setItem(FEED_KEY, JSON.stringify(slim)).catch(() => {});
     } catch (e) {
       setError(String(e));
     } finally {
@@ -99,6 +130,40 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (ready) refresh();
   }, [ready, channelKey, refresh]);
 
+  // a channel added from a search result can come without its picture: fetch it once
+  const askedPicture = useRef(new Set<string>());
+  useEffect(() => {
+    if (!ready) return;
+    for (const { id, avatar } of state.channels) {
+      if (avatar || askedPicture.current.has(id)) continue;
+      askedPicture.current.add(id);
+      resolveChannel(id)
+        .then((c) => c?.avatar && setState((s) => ({ ...s, channels: s.channels.map((x) => (x.id === id ? { ...x, avatar: c.avatar, handle: x.handle || c.handle } : x)) })))
+        .catch(() => {});
+    }
+  }, [ready, state.channels]);
+
+  const titles = useRef(new Map<string, string>());
+  useEffect(() => {
+    titles.current = new Map(state.channels.map((c) => [c.id, c.title]));
+  }, [state.channels]);
+
+  // channel pages: each list is fetched once per visit and shared by the channel page, search, Home and Shorts
+  const loadList = useCallback((channelId: string, list: ChannelList) => {
+    const key = `${channelId}:${list}`;
+    let p = pending.current.get(key);
+    if (!p) {
+      p = fetchChannelList(channelId, list).then((videos) => {
+        const title = titles.current.get(channelId) ?? '';
+        const named = videos.map((v) => ({ ...v, channelTitle: title || v.channelTitle }));
+        setLibrary((l) => ({ ...l, [channelId]: { ...l[channelId], [list]: named } }));
+        return named;
+      });
+      pending.current.set(key, p);
+      p.catch(() => pending.current.delete(key)); // let a retry try again
+    }
+    return p;
+  }, []);
   // actions only use the functional setState, so they are created once and keep a stable identity
   const actions = useMemo<Actions>(
     () => ({
@@ -121,6 +186,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             return {
               ...s,
               history: [v.id, ...s.history.filter((x) => x !== v.id)].slice(0, 200),
+              kept: keep(s.kept, v),
               watchLog: dup ? s.watchLog : [entry, ...s.watchLog].slice(0, 2000),
             };
           }),
@@ -133,12 +199,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             const entry: SearchEntry = { q, at: now, results };
             return { ...s, searchLog: [entry, ...(refine ? s.searchLog.slice(1) : s.searchLog)].slice(0, 1000) };
           }),
-        toggleSaved: (id) =>
+        toggleSaved: (v) =>
           setState((s) => ({
             ...s,
-            saved: s.saved.includes(id) ? s.saved.filter((x) => x !== id) : [id, ...s.saved],
+            saved: s.saved.includes(v.id) ? s.saved.filter((x) => x !== v.id) : [v.id, ...s.saved],
+            kept: keep(s.kept, v),
           })),
-        markBroken: (id) => setState((s) => (s.broken.includes(id) ? s : { ...s, broken: [...s.broken, id].slice(-500) })),
+        markBroken: (id) =>
+          setState((s) => {
+            const now = Date.now();
+            const recent = Object.entries(s.failed).filter(([, at]) => now - at < HIDE_FAILED_FOR);
+            return { ...s, failed: { ...Object.fromEntries(recent), [id]: now } };
+          }),
     }),
     [],
   );
@@ -146,25 +218,36 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const value = useMemo<Store>(() => {
     const allowed = new Set(state.channels.map((c) => c.id));
     const allowedPl = new Set(state.playlists.map((p) => p.id));
-    const broken = new Set(state.broken);
-    // Only approved sources, even from the cached feed: an approved channel, an approved playlist,
-    // or a single approved video. Videos that can't play are hidden.
+    const singles = new Set(state.videos.map((v) => v.id));
+    // Only approved sources, even from what was cached: an approved channel, an approved playlist,
+    // or a single approved video. Videos that just failed to play are hidden for a few hours.
+    const ok = (v: Video) =>
+      !(now - (state.failed[v.id] ?? 0) < HIDE_FAILED_FOR) &&
+      (allowed.has(v.channelId) || singles.has(v.id) || (!!v.playlistId && allowedPl.has(v.playlistId)));
     const seen = new Set<string>();
-    const feed = [...state.feed.filter((v) => allowed.has(v.channelId) || (v.playlistId && allowedPl.has(v.playlistId))), ...state.videos]
-      .filter((v) => !broken.has(v.id) && !seen.has(v.id) && seen.add(v.id))
+    const all = [...latest, ...state.videos]
+      .filter((v) => ok(v) && !seen.has(v.id) && seen.add(v.id))
       .sort((a, b) => b.published.localeCompare(a.published));
+    const lib: Library = {};
+    for (const [id, lists] of Object.entries(library))
+      if (allowed.has(id)) lib[id] = Object.fromEntries(Object.entries(lists).map(([k, list]) => [k, list?.filter(ok)]));
+    const known = [...state.kept.filter(ok), ...Object.values(lib).flatMap((l) => Object.values(l).flat()), ...all];
     return {
       ...state,
-      feed,
+      feed: all.filter((v) => !v.short),
+      shorts: all.filter((v) => v.short),
+      library: lib,
+      loadList,
+      openedAt: now,
       ready,
       loading,
       error,
-      videosById: new Map(feed.map((v) => [v.id, v])),
+      videosById: new Map(known.map((v) => [v.id, v])),
       channelsById: new Map(state.channels.map((c) => [c.id, c])),
       refresh,
       ...actions,
     };
-  }, [state, ready, loading, error, refresh, actions]);
+  }, [state, latest, library, now, ready, loading, error, refresh, loadList, actions]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

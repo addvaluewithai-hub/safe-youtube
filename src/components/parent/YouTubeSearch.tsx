@@ -1,11 +1,12 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { useState } from 'react';
-import { ActivityIndicator, FlatList, Modal, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { ActivityIndicator, Animated, FlatList, Modal, Pressable, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Avatar } from '@/components/Avatar';
 import { Chips } from '@/components/Chips';
+import { useChromeScroll, whenHidden } from '@/components/Chrome';
 import { VideoPlayer } from '@/components/player/VideoPlayer';
 import { Text } from '@/components/Text';
 import { searchYouTube } from '@/lib/api';
@@ -31,7 +32,7 @@ function Verified({ on }: { on?: boolean }) {
 }
 
 /** Parent-only: search YouTube (Restricted Mode) or paste a link, then approve a video, a whole channel or a playlist. */
-export function YouTubeSearch() {
+export function YouTubeSearch({ barHeight }: { barHeight: number }) {
   const p = usePalette();
   const insets = useSafeAreaInsets();
   const [q, setQ] = useState('');
@@ -40,6 +41,9 @@ export function YouTubeSearch() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [preview, setPreview] = useState<Video | null>(null);
+  const { width } = useWindowDimensions();
+  const chrome = useChromeScroll();
+  const cols = width < 760 ? 1 : width < 1150 ? 2 : 3;
 
   const run = async (k: Kind = kind) => {
     const term = q.trim();
@@ -59,46 +63,28 @@ export function YouTubeSearch() {
 
   return (
     <View style={{ flex: 1 }}>
-      <View style={styles.searchRow}>
-        <View style={[styles.inputWrap, softShadow]}>
-          <MaterialCommunityIcons name="magnify" size={22} color={K.blueDeep} />
-          <TextInput
-            value={q}
-            onChangeText={setQ}
-            onSubmitEditing={() => run()}
-            placeholder="دوّر باسم فيديو أو قناة، أو الصق لينك"
-            placeholderTextColor={p.textSecondary}
-            autoCapitalize="none"
-            autoCorrect={false}
-            returnKeyType="search"
-            style={[styles.input, { color: p.text }]}
-          />
-          {!!q && (
-            <Pressable onPress={() => (setQ(''), setItems(null), setErr(null))} hitSlop={8}>
-              <MaterialCommunityIcons name="close-circle" size={18} color={p.textSecondary} />
-            </Pressable>
-          )}
-        </View>
-        <Pressable onPress={() => run()} style={[styles.goBtn, softShadow]} disabled={busy}>
-          {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.goText}>بحث</Text>}
-        </Pressable>
-      </View>
-      <Chips
-        chips={KINDS}
-        value={kind}
-        onChange={(k) => {
-          setKind(k as Kind);
-          if (q.trim()) run(k as Kind);
-        }}
-      />
-
       <FlatList
+        key={cols}
+        numColumns={cols}
+        columnWrapperStyle={cols > 1 ? { gap: 12 } : undefined}
         data={items ?? []}
         keyExtractor={(it, i) => it.kind + i}
-        contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: insets.bottom + 32 }}
+        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: insets.top + barHeight + SEARCH_ROW, paddingBottom: insets.bottom + 32 }}
         keyboardShouldPersistTaps="handled"
+        {...chrome}
         ListHeaderComponent={
-          err ? (
+          <View>
+            <View style={{ marginHorizontal: -16 }}>
+              <Chips
+                chips={KINDS}
+                value={kind}
+                onChange={(k) => {
+                  setKind(k as Kind);
+                  if (q.trim()) run(k as Kind);
+                }}
+              />
+            </View>
+            {err ? (
             <Text style={{ color: K.pinkDeep, marginBottom: 10 }}>{err}</Text>
           ) : items === null ? (
             <View style={[styles.tip, { backgroundColor: K.blue + '40' }]}>
@@ -108,18 +94,48 @@ export function YouTubeSearch() {
                 اضغط على أي فيديو عشان تتفرج عليه الأول قبل ما تضيفه. العلامة الزرقا ✓ معناها إن يوتيوب اتأكد إن القناة دي حقيقية ومش منتحلة، بس ده مش معناه إنها مناسبة للأطفال. اتفرج على فيديو منها الأول.
               </Text>
             </View>
-          ) : undefined
+          ) : undefined}
+          </View>
         }
-        renderItem={({ item }) =>
-          item.kind === 'video' ? (
+        renderItem={({ item }) => (
+          <View style={{ flex: 1, maxWidth: cols > 1 ? `${100 / cols}%` : undefined }}>
+          {item.kind === 'video' ? (
             <VideoResult video={item.video} onPreview={() => setPreview(item.video)} />
           ) : item.kind === 'channel' ? (
             <ChannelResult channel={item.channel} />
           ) : (
             <PlaylistResult playlist={item.playlist} />
-          )
-        }
+          )}
+          </View>
+        )}
       />
+      {/* stays on screen: when the bar above slides away, the search box takes its place */}
+      <Animated.View style={[styles.sticky, { top: insets.top + barHeight, transform: [{ translateY: whenHidden(-barHeight) }] }]}>
+        <View style={styles.searchRow}>
+          <View style={[styles.inputWrap, softShadow]}>
+            <MaterialCommunityIcons name="magnify" size={22} color={K.blueDeep} />
+            <TextInput
+              value={q}
+              onChangeText={setQ}
+              onSubmitEditing={() => run()}
+              placeholder="دوّر باسم فيديو أو قناة، أو الصق لينك"
+              placeholderTextColor={p.textSecondary}
+              autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="search"
+              style={[styles.input, { color: p.text }]}
+            />
+            {!!q && (
+              <Pressable onPress={() => (setQ(''), setItems(null), setErr(null))} hitSlop={8}>
+                <MaterialCommunityIcons name="close-circle" size={18} color={p.textSecondary} />
+              </Pressable>
+            )}
+          </View>
+          <Pressable onPress={() => run()} style={[styles.goBtn, softShadow]} disabled={busy}>
+            {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.goText}>بحث</Text>}
+          </Pressable>
+        </View>
+      </Animated.View>
 
       <Preview video={preview} onClose={() => setPreview(null)} />
     </View>
@@ -304,8 +320,11 @@ function Preview({ video, onClose }: { video: Video | null; onClose: () => void 
   );
 }
 
+const SEARCH_ROW = 62;
+
 const styles = StyleSheet.create({
-  searchRow: { flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 6 },
+  sticky: { position: 'absolute', left: 0, right: 0, height: SEARCH_ROW, zIndex: 5, backgroundColor: K.sky },
+  searchRow: { flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingTop: 8, width: '100%', maxWidth: 900 },
   inputWrap: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#fff', borderRadius: 22, paddingHorizontal: 12, height: 46 },
   input: { flex: 1, fontSize: 15, fontFamily: FONT.medium, outlineStyle: 'none' } as object,
   goBtn: { backgroundColor: K.pinkDeep, borderRadius: 22, paddingHorizontal: 20, alignItems: 'center', justifyContent: 'center', height: 46 },

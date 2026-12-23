@@ -1,63 +1,115 @@
-import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { router, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { Text } from '@/components/Text';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-
 import { Avatar } from '@/components/Avatar';
-import { Message } from '@/components/Empty';
+import { EndNote, Loading, Message } from '@/components/Empty';
+import { Text } from '@/components/Text';
+import { BAR, BackBar } from '@/components/TopBar';
 import { VideoGrid } from '@/components/VideoGrid';
 import { useStore } from '@/lib/store';
-import { usePalette } from '@/lib/theme';
+import { K, softShadow } from '@/lib/theme';
+import type { ChannelList } from '@/lib/types';
+import { useLayout } from '@/lib/useColumns';
+
+type Tab = 'new' | 'all' | 'popular' | 'shorts';
+const TABS: { key: Tab; label: string; color: string; list: ChannelList }[] = [
+  { key: 'new', label: '✨ الجديد', color: K.pinkDeep, list: 'latest' },
+  { key: 'all', label: '🎬 الكل', color: K.blueDeep, list: 'latest' },
+  { key: 'popular', label: '⭐ الأشهر', color: '#9B7BFF', list: 'popular' },
+  { key: 'shorts', label: '⚡ شورتس', color: '#F5B400', list: 'shorts' },
+];
+const MONTH = 30 * 86400000;
 
 export default function ChannelScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const p = usePalette();
-  const insets = useSafeAreaInsets();
-  const { channelsById, feed } = useStore();
-  const ch = channelsById.get(id);
-  const videos = feed.filter((v) => v.channelId === id);
+  const { ready, channelsById, feed, shorts, library, loadList, openedAt } = useStore();
+  const { wide } = useLayout();
+  const [tab, setTab] = useState<Tab>('new');
+  const [failed, setFailed] = useState<ChannelList | null>(null);
 
-  const header = ch ? (
-    <View style={styles.head}>
-      <Avatar uri={ch.avatar} name={ch.title} size={80} />
-      <View style={{ flex: 1 }}>
-        <Text style={[styles.name, { color: p.text }]}>{ch.title}</Text>
-        <Text style={{ color: p.textSecondary, marginTop: 2 }}>
-          {[ch.handle, `${videos.length} فيديو`].filter(Boolean).join(' • ')}
-        </Text>
-        <View style={[styles.badge, { backgroundColor: p.chip }]}>
-          <MaterialCommunityIcons name="shield-check" size={15} color={p.accent} />
-          <Text style={{ color: p.text, fontSize: 12.5 }}>ولي الأمر وافق على القناة دي</Text>
-        </View>
-      </View>
+  const channel = channelsById.get(id);
+  const approved = !!channel;
+  const { list } = TABS.find((t) => t.key === tab)!;
+  const loaded = library[id]?.[list];
+
+  const load = useCallback(() => {
+    loadList(id, list).then(
+      () => setFailed(null),
+      () => setFailed(list),
+    );
+  }, [loadList, id, list]);
+  useEffect(() => {
+    if (approved) load();
+  }, [approved, load]);
+
+  const videos = useMemo(() => {
+    if (!approved) return [];
+    // until the full list arrives, show what the feed already has
+    const have = loaded ?? (list === 'latest' ? feed : list === 'shorts' ? shorts : []).filter((v) => v.channelId === id);
+    if (tab !== 'new') return have;
+    const recent = have.filter((v) => openedAt - Date.parse(v.published) < MONTH);
+    // a channel that rarely posts still has something to show here
+    return recent.length >= 6 ? recent : have.slice(0, 12);
+  }, [approved, loaded, list, feed, shorts, id, tab, openedAt]);
+
+  const empty =
+    !ready || (approved && !loaded && failed !== list) ? (
+      <Loading />
+    ) : !approved ? (
+      <Message icon="shield-lock-outline" text="القناة دي مش في قائمة القنوات المسموح بيها." />
+    ) : failed === list ? (
+      <Message icon="wifi-off" text="مش قادرين نجيب الفيديوهات دلوقتي." action="جرّب تاني" onAction={load} />
+    ) : (
+      <Message icon="video-off-outline" text={tab === 'shorts' ? 'القناة دي مفيهاش شورتس' : 'مفيش فيديوهات هنا'} />
+    );
+
+  const tabs = (
+    <View role="tablist" style={[styles.tabs, wide && { width: 480, height: BAR, paddingBottom: 0 }]}>
+      {TABS.map((t) => {
+        const on = t.key === tab;
+        return (
+          <Pressable
+            key={t.key}
+            role="tab"
+            aria-selected={on}
+            onPress={() => setTab(t.key)}
+            style={({ pressed }) => [styles.tab, softShadow, on && { backgroundColor: t.color }, pressed && { transform: [{ scale: 0.95 }] }]}>
+            <Text numberOfLines={1} style={{ fontSize: 14, fontWeight: '800', color: on ? '#fff' : K.ink }}>
+              {t.label}
+            </Text>
+          </Pressable>
+        );
+      })}
     </View>
-  ) : undefined;
+  );
 
+  const barHeight = wide ? BAR : BAR + 46;
   return (
-    <View style={{ flex: 1, backgroundColor: p.bg, paddingTop: insets.top }}>
-      <View style={styles.bar}>
-        <Pressable hitSlop={10} onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}>
-          <MaterialCommunityIcons name="arrow-right" size={26} color={p.text} />
-        </Pressable>
-        <Text style={[styles.barTitle, { color: p.text }]} numberOfLines={1}>
-          {ch?.title ?? ''}
+    <View style={{ flex: 1, backgroundColor: K.sky }}>
+      <VideoGrid
+        key={tab}
+        tall={tab === 'shorts'}
+        from={id}
+        barHeight={barHeight}
+        videos={videos}
+        empty={empty}
+        refreshable={false}
+        footer={<EndNote busy={!loaded && failed !== list} done={!!loaded && tab !== 'new'} />}
+      />
+      <BackBar height={barHeight} below={wide ? null : tabs}>
+        <Avatar uri={channel?.avatar} name={channel?.title} size={38} />
+        <Text numberOfLines={1} style={styles.name}>
+          {channel?.title ?? ''}
         </Text>
-      </View>
-      {ch ? (
-        <VideoGrid videos={videos} header={header} />
-      ) : (
-        <Message icon="shield-lock-outline" text="القناة دي مش في قائمة القنوات المسموح بيها." />
-      )}
+        {wide && tabs}
+      </BackBar>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  bar: { flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 12, height: 48 },
-  barTitle: { fontSize: 18, fontWeight: '600', flex: 1 },
-  head: { flexDirection: 'row', gap: 16, alignItems: 'center', padding: 16 },
-  name: { fontSize: 22, fontWeight: '800' },
-  badge: { flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, marginTop: 8 },
+  name: { flex: 1, fontSize: 19, fontWeight: '800', color: K.ink },
+  tabs: { flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 12, height: 46, paddingBottom: 8 },
+  tab: { flex: 1, height: 36, borderRadius: 18, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
 });

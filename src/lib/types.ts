@@ -9,6 +9,9 @@ export type Channel = {
 
 export type Playlist = { id: string; title: string; channelTitle: string; channelId: string; thumbnail: string; count: string; verified?: boolean };
 
+/** the sections of a channel's page that can be fetched */
+export type ChannelList = 'latest' | 'popular' | 'shorts';
+
 export type SearchItem =
   | { kind: 'video'; video: Video }
   | { kind: 'channel'; channel: Channel }

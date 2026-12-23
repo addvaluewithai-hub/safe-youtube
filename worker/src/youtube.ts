@@ -189,6 +189,25 @@ function fromVideoLockup(l: any, playlistId?: string): Video | null {
   };
 }
 
+/** Shorts grid item (a channel's Shorts list) */
+function fromShortsLockup(l: any): Video | null {
+  const reel = l?.onTap?.innertubeCommand?.reelWatchEndpoint;
+  const id = reel?.videoId;
+  if (!VIDEO_ID_RE.test(id ?? '')) return null;
+  return {
+    id,
+    title: text(l.overlayMetadata?.primaryText),
+    channelId: '',
+    channelTitle: '',
+    published: '',
+    noDate: true,
+    thumbnail: https(findAll(l, 'sources').flat().find((s: any) => /i\.ytimg\.com/.test(s?.url ?? ''))?.url ?? `https://i.ytimg.com/vi/${id}/oar2.jpg`),
+    views: parseViews((l.overlayMetadata?.secondRow?.metadataParts ?? []).map((p: any) => text(p.text)).join(' ')) ?? parseViews(text(l.overlayMetadata?.secondaryText)),
+    description: '',
+    short: true,
+  };
+}
+
 function fromPlaylistLockup(l: any): Playlist | null {
   const type = l?.contentType;
   if (type !== 'LOCKUP_CONTENT_TYPE_PLAYLIST' && type !== 'LOCKUP_CONTENT_TYPE_SHOW') return null;
@@ -286,6 +305,40 @@ export async function playlistVideos(id: string): Promise<{ meta: Playlist | nul
       }
     : null;
   return { meta, videos };
+}
+
+/**
+ * YouTube keeps ready-made lists for every channel, addressed by swapping the "UC" of the channel id:
+ * normal videos, most popular videos, and Shorts. RSS gives the newest 15 of each with exact dates;
+ * the list page gives up to 100.
+ */
+export const CHANNEL_LISTS = { latest: 'UULF', popular: 'UULP', shorts: 'UUSH' } as const;
+export type ChannelList = keyof typeof CHANNEL_LISTS;
+export const listId = (channelId: string, kind: ChannelList) => CHANNEL_LISTS[kind] + channelId.slice(2);
+
+/** Up to 100 videos of one of those lists, in YouTube's order. The parsed result is cached, not the 2 MB page. */
+export async function listPage(id: string): Promise<Video[]> {
+  const cache = (globalThis as unknown as { caches?: { default?: Cache } }).caches?.default;
+  const key = new Request(`https://tvkids.cache/list/v1/${id}`);
+  const hit = await cache?.match(key);
+  if (hit) return hit.json();
+  let videos: Video[] = [];
+  // now and then YouTube answers with a page that has no videos in it; a second try nearly always works
+  for (let attempt = 0; attempt < 2 && !videos.length; attempt++) {
+    const res = await fetch(`https://www.youtube.com/playlist?list=${id}`, {
+      headers: { 'User-Agent': UA, 'Accept-Language': 'en-US,en;q=0.9', Cookie: 'CONSENT=YES+1; SOCS=CAI' },
+    });
+    if (res.status === 404) break; // the channel doesn't have this list (no Shorts, say)
+    const data = res.ok ? initialData(await res.text()) : null;
+    const seen = new Set<string>();
+    videos = [
+      ...findAll(data, 'lockupViewModel').map((l) => fromVideoLockup(l)),
+      ...findAll(data, 'shortsLockupViewModel').map(fromShortsLockup),
+    ].filter((v): v is Video => !!v && !seen.has(v.id) && !!seen.add(v.id));
+  }
+  // an empty page may be a bot check: don't remember it
+  if (videos.length) await cache?.put(key, Response.json(videos, { headers: { 'Cache-Control': 'public, max-age=1800' } }));
+  return videos;
 }
 
 /** Details of one video from its watch page (ytInitialPlayerResponse). */

@@ -6,6 +6,7 @@ import { ActivityIndicator, PanResponder, Pressable, StyleSheet, View } from 're
 import { Text } from '@/components/Text';
 
 import { clock } from '@/lib/format';
+import { flushProgress, knownDuration, resumeAt, saveProgress } from '@/lib/progress';
 import { ACCENT } from '@/lib/theme';
 
 import { Surface } from './Surface';
@@ -22,12 +23,15 @@ type Props = {
   onEnded: () => void;
   /** YouTube refused to play this video (e.g. embedding disabled) */
   onError?: (code: number) => void;
+  onPlaying?: () => void;
   onNext?: () => void;
   onPrev?: () => void;
   /** extra layers drawn above the controls (suggestion tray, autoplay card) */
   children?: ReactNode;
   /** while true, taps & swipes on the video are ignored (e.g. a tray is open) */
   gesturesDisabled?: boolean;
+  /** carry on from where the child stopped, and remember where they stop this time */
+  resume?: boolean;
 };
 
 const HIDE_AFTER = 3000;
@@ -37,7 +41,9 @@ export function VideoPlayer(props: Props) {
   const surface = useRef<SurfaceHandle>(null);
   const [playing, setPlaying] = useState(false);
   const [buffering, setBuffering] = useState(true);
-  const [time, setTime] = useState({ current: 0, duration: 0, buffered: 0 });
+  // read once: the player starts here, and changing it later would reload the video
+  const [startAt] = useState(() => (props.resume ? resumeAt(videoId) : 0));
+  const [time, setTime] = useState(() => ({ current: startAt, duration: startAt ? knownDuration(videoId) : 0, buffered: 0 }));
   const [controls, setControls] = useState(true);
   const [error, setError] = useState<number | null>(null);
   const [seekFlash, setSeekFlash] = useState<{ side: 'back' | 'fwd'; key: number } | null>(null);
@@ -62,18 +68,38 @@ export function VideoPlayer(props: Props) {
     if (playing && controls) armHide();
   }, [playing, controls, armHide]);
 
+  // leaving the page, or moving to another video, keeps the last second
+  useEffect(() => () => flushProgress(), []);
+
+  // If the browser refuses to start by itself, show the play button instead of a spinner that never ends.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      if (!live.current.playing) setBuffering(false);
+    }, 6000);
+    return () => clearTimeout(t);
+  }, []);
+
   const onMessage = useCallback(
     (m: PlayerMsg) => {
-      if (m.type === 'time') setTime({ current: m.current, duration: m.duration, buffered: m.buffered });
-      else if (m.type === 'ready') setTime((t) => ({ ...t, duration: m.duration }));
+      if (m.type === 'time') {
+        // before playback starts the player reports 0; that must not wipe the saved place
+        if (!live.current.playing && m.current < 1) return;
+        const { props: p } = live.current;
+        setTime({ current: m.current, duration: m.duration, buffered: m.buffered });
+        if (p.resume && m.current >= 1 && m.duration > 0) saveProgress(p.videoId, m.current, m.duration);
+      } else if (m.type === 'ready') setTime((t) => ({ ...t, duration: m.duration }));
       else if (m.type === 'error') {
         setError(m.code);
         live.current.props.onError?.(m.code);
       }
       else if (m.type === 'state') {
         setPlaying(m.state === 1);
+        if (m.state === 1) live.current.props.onPlaying?.();
         setBuffering(m.state === 3 || m.state === -1);
+        if (m.state === 2 && live.current.props.resume) flushProgress();
         if (m.state === 0) {
+          const { props: p, time: t } = live.current;
+          if (p.resume && t.duration) saveProgress(p.videoId, t.duration, t.duration); // finished: next time starts over
           setControls(true);
           live.current.props.onEnded();
         }
@@ -140,6 +166,7 @@ export function VideoPlayer(props: Props) {
   // ---- progress bar scrubbing ----
   const bar = useRef<React.ComponentRef<typeof View>>(null);
   const barBox = useRef({ x: 0, w: 1 });
+  const pressX = useRef(0);
   const fracAt = (pageX: number) => Math.max(0, Math.min(1, (pageX - barBox.current.x) / barBox.current.w));
   // PanResponder.create only stores these callbacks; refs are read when a gesture happens, not during render.
   // eslint-disable-next-line react-hooks/refs
@@ -149,19 +176,31 @@ export function VideoPlayer(props: Props) {
       onMoveShouldSetPanResponder: () => true,
       onPanResponderTerminationRequest: () => false,
       onPanResponderGrant: (e) => {
-        const px = e.nativeEvent.pageX;
+        pressX.current = e.nativeEvent.pageX;
         bar.current?.measureInWindow((x, _y, w) => {
           barBox.current = { x, w: w || 1 };
-          setScrub(fracAt(px));
+          setScrub(fracAt(pressX.current));
         });
         setControls(true);
       },
-      onPanResponderMove: (_e, g) => setScrub(fracAt(g.moveX)),
-      onPanResponderRelease: (_e, g) => {
-        const f = g.moveX ? fracAt(g.moveX) : live.current.scrub ?? 0;
-        send({ cmd: 'seek', to: f * (live.current.time.duration || 0) });
-        setScrub(null);
-        armHide();
+      onPanResponderMove: (_e, g) => {
+        pressX.current = g.moveX;
+        setScrub(fracAt(g.moveX));
+      },
+      onPanResponderRelease: () => {
+        // Measure again before seeking: a quick tap ends before the first measurement is back, and
+        // seeking with the old numbers sent the video to the beginning.
+        bar.current?.measureInWindow((x, _y, w) => {
+          barBox.current = { x, w: w || 1 };
+          const { duration } = live.current.time;
+          if (duration) {
+            const to = fracAt(pressX.current) * duration;
+            send({ cmd: 'seek', to });
+            setTime((t) => ({ ...t, current: to }));
+          }
+          setScrub(null);
+          armHide();
+        });
       },
     }),
   );
@@ -173,7 +212,7 @@ export function VideoPlayer(props: Props) {
     <View
       style={[styles.root, fullscreen ? StyleSheet.absoluteFill : styles.portrait]}
       onLayout={(e) => (width.current = e.nativeEvent.layout.width || 1)}>
-      <Surface ref={surface} videoId={videoId} onMessage={onMessage} />
+      <Surface ref={surface} videoId={videoId} startAt={startAt} onMessage={onMessage} />
 
       {/* gesture layer covers the whole video, so no touch ever reaches YouTube's own UI */}
       <View style={StyleSheet.absoluteFill} {...pan.panHandlers}>
@@ -295,20 +334,21 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 12,
     right: 12,
-    bottom: 12,
+    bottom: 20,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
   bottomRowFs: { bottom: 40, left: 24, right: 24 },
   time: { color: '#fff', fontSize: 12.5, fontWeight: '600' },
-  barHit: { position: 'absolute', left: 0, right: 0, bottom: -6, height: 18, justifyContent: 'center' },
-  barHitFs: { left: 24, right: 24, bottom: 18 },
+  // taller than it looks, for small fingers
+  barHit: { position: 'absolute', left: 0, right: 0, bottom: -8, height: 28, justifyContent: 'center' },
+  barHitFs: { left: 24, right: 24, bottom: 14 },
   barTrack: { height: 3, backgroundColor: 'rgba(255,255,255,0.3)' },
   barTrackShown: { height: 4 },
   barBuffered: { position: 'absolute', top: 0, bottom: 0, left: 0, backgroundColor: 'rgba(255,255,255,0.5)' },
   barFill: { position: 'absolute', top: 0, bottom: 0, left: 0, backgroundColor: ACCENT },
-  knob: { position: 'absolute', width: 16, height: 16, borderRadius: 8, backgroundColor: ACCENT, borderWidth: 2.5, borderColor: '#fff', marginLeft: -8, top: 1 },
+  knob: { position: 'absolute', width: 16, height: 16, borderRadius: 8, backgroundColor: ACCENT, borderWidth: 2.5, borderColor: '#fff', marginLeft: -8, top: 6 },
   flash: { position: 'absolute', top: 0, bottom: 0, width: '35%', alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.12)' },
   flashText: { color: '#fff', fontSize: 12, marginTop: 4, fontWeight: '600' },
   errorText: { color: '#fff', fontSize: 16, paddingHorizontal: 24, textAlign: 'center', fontWeight: '700', lineHeight: 26 },

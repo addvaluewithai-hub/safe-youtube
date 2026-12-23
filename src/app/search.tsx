@@ -1,74 +1,131 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { router } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, TextInput, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
-import { Message } from '@/components/Empty';
+import { ChannelRow } from '@/components/ChannelBubble';
+import { Loading, Message } from '@/components/Empty';
+import { ShortCard } from '@/components/ShortCard';
+import { Text } from '@/components/Text';
+import { BAR, BackBar } from '@/components/TopBar';
 import { VideoGrid } from '@/components/VideoGrid';
+import { searchLibrary } from '@/lib/search';
 import { useStore } from '@/lib/store';
-import { usePalette } from '@/lib/theme';
+import { FONT, K, softShadow } from '@/lib/theme';
 
-const norm = (s: string) => s.toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/[ً-ٟ]/g, '');
-
-/** Search only inside the approved channels' videos — there is no way to search all of YouTube. */
+/** Search only inside the approved channels — there is no way to search all of YouTube from here. */
 export default function Search() {
-  const p = usePalette();
-  const insets = useSafeAreaInsets();
-  const { feed, logSearch } = useStore();
+  const { channels, feed, shorts, library, loadList, logSearch } = useStore();
   const [q, setQ] = useState('');
+  const term = useDeferredValue(q).trim(); // typing stays smooth; results follow
+  const [looking, setLooking] = useState(false);
 
-  const results = useMemo(() => {
-    const words = norm(q).split(/\s+/).filter(Boolean);
-    if (!words.length) return [];
-    return feed.filter((v) => {
-      const hay = norm(`${v.title} ${v.channelTitle} ${v.description}`);
-      return words.every((w) => hay.includes(w));
-    });
-  }, [q, feed]);
+  const pool = useMemo(() => {
+    const seen = new Set<string>();
+    return [...feed, ...shorts, ...Object.values(library).flatMap((l) => [...(l.latest ?? []), ...(l.popular ?? []), ...(l.shorts ?? [])])].filter(
+      (v) => !seen.has(v.id) && seen.add(v.id),
+    );
+  }, [feed, shorts, library]);
+  const found = useMemo(() => searchLibrary(term, channels, pool), [term, channels, pool]);
+  const videos = found.videos.filter((v) => !v.short);
+  const clips = found.videos.filter((v) => v.short).slice(0, 15);
+  const total = found.channels.length + found.videos.length;
+
+  // The feed is only each channel's newest videos. Once something is typed, bring the older ones too
+  // (the channel that was asked for first), a few channels at a time.
+  const typed = term.length >= 2;
+  const wanted = found.channels[0]?.id;
+  useEffect(() => {
+    if (wanted) loadList(wanted, 'latest').catch(() => {});
+  }, [wanted, loadList]);
+  useEffect(() => {
+    if (!typed) return;
+    let stop = false;
+    (async () => {
+      const ids = channels.slice(0, 15).map((c) => c.id);
+      setLooking(true);
+      for (let i = 0; i < ids.length && !stop; i += 3) await Promise.allSettled(ids.slice(i, i + 3).map((id) => loadList(id, 'latest')));
+      setLooking(false);
+    })();
+    return () => {
+      stop = true;
+    };
+  }, [typed, channels, loadList]);
 
   // log the search once the child stops typing (visible to parents only)
   useEffect(() => {
-    const term = q.trim();
     if (term.length < 2) return;
-    const t = setTimeout(() => logSearch(term, results.length), 1200);
+    const t = setTimeout(() => logSearch(term, total), 1200);
     return () => clearTimeout(t);
-  }, [q, results.length, logSearch]);
+  }, [term, total, logSearch]);
+
+  const header = !term ? (
+    channels.length > 0 ? (
+      <View>
+        <Text style={styles.heading}>اختار قناة 📺</Text>
+        <ChannelRow channels={channels} />
+      </View>
+    ) : undefined
+  ) : (
+    <View>
+      {found.channels.length > 0 && <ChannelRow channels={found.channels} />}
+      {clips.length > 0 && (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.clips} keyboardShouldPersistTaps="handled">
+          {clips.map((v, i) => (
+            <View key={v.id} style={{ width: 118 }}>
+              <ShortCard video={v} index={i} />
+            </View>
+          ))}
+        </ScrollView>
+      )}
+    </View>
+  );
 
   return (
-    <View style={{ flex: 1, backgroundColor: p.bg, paddingTop: insets.top }}>
-      <View style={styles.bar}>
-        <Pressable hitSlop={10} onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}>
-          <MaterialCommunityIcons name="arrow-right" size={26} color={p.text} />
-        </Pressable>
-        <View style={[styles.input, { backgroundColor: p.chip }]}>
+    <View style={{ flex: 1, backgroundColor: K.sky }}>
+      <VideoGrid
+        barHeight={BAR}
+        videos={videos}
+        refreshable={false}
+        header={header}
+        footer={looking ? <Text style={styles.note}>بندوّر في فيديوهات أكتر... 🔎</Text> : undefined}
+        empty={
+          !term ? (
+            <Message icon="magnify" text="اكتب أي حاجة: اسم قناة، شخصية، أو حتى نص الكلمة" />
+          ) : total ? undefined : looking ? (
+            <Loading text="بندوّر..." />
+          ) : (
+            <Message icon="emoticon-sad-outline" text="ملقيناش حاجة. جرّب كلمة تانية 🎈" />
+          )
+        }
+      />
+      <BackBar>
+        <View style={[styles.input, softShadow]}>
+          <MaterialCommunityIcons name="magnify" size={22} color={K.blueDeep} />
           <TextInput
             autoFocus
             value={q}
             onChangeText={setQ}
-            placeholder="ابحث في القنوات المسموح بيها"
-            placeholderTextColor={p.textSecondary}
-            style={[styles.text, { color: p.text }]}
+            placeholder="عايز تتفرج على إيه؟"
+            placeholderTextColor={K.inkSoft}
+            autoCorrect={false}
+            style={styles.text}
             returnKeyType="search"
           />
           {!!q && (
-            <Pressable onPress={() => setQ('')} hitSlop={8}>
-              <MaterialCommunityIcons name="close" size={20} color={p.text} />
+            <Pressable onPress={() => setQ('')} hitSlop={10} accessibilityLabel="امسح">
+              <MaterialCommunityIcons name="close-circle" size={20} color={K.inkSoft} />
             </Pressable>
           )}
         </View>
-      </View>
-      <VideoGrid
-        videos={results}
-        refreshable={false}
-        empty={q ? <Message icon="magnify-close" text="مفيش نتايج" /> : <Message icon="magnify" text="اكتب اسم فيديو أو قناة" />}
-      />
+      </BackBar>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  bar: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12, height: 56 },
-  input: { flex: 1, flexDirection: 'row', alignItems: 'center', borderRadius: 20, paddingHorizontal: 14, height: 40 },
-  text: { flex: 1, fontSize: 15, outlineStyle: 'none' } as object,
+  input: { flex: 1, maxWidth: 720, flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 21, paddingHorizontal: 12, height: 42, backgroundColor: '#fff' },
+  text: { flex: 1, fontSize: 16, fontFamily: FONT.semibold, color: K.ink, outlineStyle: 'none' } as object,
+  heading: { fontSize: 18, fontWeight: '800', color: K.ink, paddingHorizontal: 18, marginBottom: 10 },
+  clips: { paddingHorizontal: 14, paddingBottom: 16, gap: 10 },
+  note: { textAlign: 'center', color: K.inkSoft, fontWeight: '700', paddingVertical: 14 },
 });

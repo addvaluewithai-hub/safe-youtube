@@ -1,6 +1,6 @@
 import { Platform } from 'react-native';
 
-import type { Channel, SearchItem, Video } from './types';
+import type { Channel, ChannelList, SearchItem, Video } from './types';
 
 /** The Cloudflare Worker (API + player page). The web build is served by that same Worker, so on web it is just the page's origin. */
 export const API_BASE =
@@ -14,12 +14,12 @@ export async function resolveChannel(q: string): Promise<Channel | null> {
   return res.json();
 }
 
-/** Latest videos of approved channels + videos of approved playlists. Split into chunks of 35 sources per request. */
+/** Latest videos of approved channels + videos of approved playlists. Split into requests of 16 sources (the Worker's limit). */
 export async function fetchFeed(channelIds: string[], playlistIds: string[] = []): Promise<Video[]> {
   const sources = [...channelIds.map((id) => ['ids', id]), ...playlistIds.map((id) => ['pl', id])];
   if (!sources.length) return [];
   const chunks: string[][][] = [];
-  for (let i = 0; i < sources.length; i += 35) chunks.push(sources.slice(i, i + 35));
+  for (let i = 0; i < sources.length; i += 16) chunks.push(sources.slice(i, i + 16));
   const parts = await Promise.all(
     chunks.map(async (chunk) => {
       const ids = chunk.filter(([k]) => k === 'ids').map(([, v]) => v);
@@ -36,6 +36,13 @@ export async function fetchFeed(channelIds: string[], playlistIds: string[] = []
     .sort((a, b) => b.published.localeCompare(a.published));
 }
 
+/** Up to ~100 videos of one section of an approved channel. */
+export async function fetchChannelList(channelId: string, list: ChannelList): Promise<Video[]> {
+  const res = await fetch(`${API_BASE}/api/channel?id=${channelId}&list=${list}`);
+  if (!res.ok) throw new Error(`channel failed: ${res.status}`);
+  return ((await res.json()) as { videos: Video[] }).videos;
+}
+
 /** Search YouTube (Restricted Mode) — or look up a pasted channel / video / playlist link. Parent area only. */
 export async function searchYouTube(q: string, type: 'all' | 'video' | 'channel' | 'playlist'): Promise<SearchItem[]> {
   const res = await fetch(`${API_BASE}/api/search?q=${encodeURIComponent(q)}&type=${type}`);
@@ -43,4 +50,4 @@ export async function searchYouTube(q: string, type: 'all' | 'video' | 'channel'
   return ((await res.json()) as { items: SearchItem[] }).items;
 }
 
-export const playerUrl = (videoId: string) => `${API_BASE}/player?v=${videoId}`;
+export const playerUrl = (videoId: string, startAt = 0) => `${API_BASE}/player?v=${videoId}${startAt ? `&t=${startAt}` : ''}`;
