@@ -19,13 +19,14 @@ export function Cloud({ width = 120, opacity = 1, color = '#fff' }: { width?: nu
   );
 }
 
+// Lists wait for running animations before drawing more rows, so an endless one has to say it isn't an interaction.
 function Drift({ children, from, to, duration, top, delay = 0 }: { children: ReactNode; from: number; to: number; duration: number; top: number; delay?: number }) {
   const x = useAnimValue(0);
   useEffect(() => {
     const loop = Animated.loop(
       Animated.sequence([
-        Animated.timing(x, { toValue: 1, duration, delay, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
-        Animated.timing(x, { toValue: 0, duration, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+        Animated.timing(x, { isInteraction: false, toValue: 1, duration, delay, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+        Animated.timing(x, { isInteraction: false, toValue: 0, duration, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
       ]),
     );
     loop.start();
@@ -45,8 +46,8 @@ function Twinkle({ left, top, size, color, delay }: { left: number; top: number;
   useEffect(() => {
     const loop = Animated.loop(
       Animated.sequence([
-        Animated.timing(o, { toValue: 1, duration: 1200, delay, useNativeDriver: true }),
-        Animated.timing(o, { toValue: 0.3, duration: 1200, useNativeDriver: true }),
+        Animated.timing(o, { isInteraction: false, toValue: 1, duration: 1200, delay, useNativeDriver: true }),
+        Animated.timing(o, { isInteraction: false, toValue: 0.3, duration: 1200, useNativeDriver: true }),
       ]),
     );
     loop.start();

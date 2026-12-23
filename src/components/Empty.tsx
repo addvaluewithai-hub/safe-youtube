@@ -44,7 +44,7 @@ export function NoChannels() {
 export function Loading({ text = 'ثانية واحدة، بنجيب الفيديوهات...' }: { text?: string }) {
   const y = useAnimValue(0);
   useEffect(() => {
-    const step = (toValue: number) => Animated.timing(y, { toValue, duration: 420, easing: Easing.inOut(Easing.quad), useNativeDriver: Platform.OS !== 'web' });
+    const step = (toValue: number) => Animated.timing(y, { isInteraction: false, toValue, duration: 420, easing: Easing.inOut(Easing.quad), useNativeDriver: Platform.OS !== 'web' });
     const loop = Animated.loop(Animated.sequence([step(-10), step(0)]));
     loop.start();
     return () => loop.stop();

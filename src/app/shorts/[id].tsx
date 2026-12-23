@@ -66,7 +66,7 @@ function Reel({ first, all }: { first: Video; all: Video[] }) {
     (dir: 1 | -1) => {
       const target = index + dir;
       const ok = target >= 0 && target < list.videos.length;
-      Animated.timing(y, { toValue: ok ? -dir * height : 0, duration: ok ? 240 : 160, useNativeDriver: Platform.OS !== 'web' }).start(() => ok && setIndex(target));
+      Animated.timing(y, { isInteraction: false, toValue: ok ? -dir * height : 0, duration: ok ? 240 : 160, useNativeDriver: Platform.OS !== 'web' }).start(() => ok && setIndex(target));
     },
     [index, list, height, y],
   );
@@ -87,7 +87,7 @@ function Reel({ first, all }: { first: Video; all: Video[] }) {
       onPanResponderRelease: (_e, g) => {
         if (g.dy < -60 || g.vy < -0.5) live.current(1);
         else if (g.dy > 60 || g.vy > 0.5) live.current(-1);
-        else Animated.spring(y, { toValue: 0, useNativeDriver: Platform.OS !== 'web', bounciness: 0 }).start();
+        else Animated.spring(y, { isInteraction: false, toValue: 0, useNativeDriver: Platform.OS !== 'web', bounciness: 0 }).start();
       },
     }),
   );

@@ -16,7 +16,7 @@ let target = 0;
 function setHidden(to: 0 | 1) {
   if (to === target) return;
   target = to;
-  Animated.timing(hidden, { toValue: to, duration: 220, useNativeDriver: Platform.OS !== 'web' }).start();
+  Animated.timing(hidden, { isInteraction: false, toValue: to, duration: 220, useNativeDriver: Platform.OS !== 'web' }).start();
 }
 
 /** translateY that moves something `by` pixels when the bars hide */

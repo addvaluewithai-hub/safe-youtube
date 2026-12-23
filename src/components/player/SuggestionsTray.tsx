@@ -25,7 +25,7 @@ export function SuggestionsTray({
 }) {
   const y = useAnimValue(1);
   useEffect(() => {
-    Animated.spring(y, { toValue: open ? 0 : 1, useNativeDriver: true, bounciness: 0, speed: 18 }).start();
+    Animated.spring(y, { isInteraction: false, toValue: open ? 0 : 1, useNativeDriver: true, bounciness: 0, speed: 18 }).start();
   }, [open, y]);
 
   // onClose is a stable setState wrapper from the parent, safe to capture once
