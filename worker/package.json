@@ -1,0 +1,15 @@
+{
+  "name": "tvkids-worker",
+  "private": true,
+  "scripts": {
+    "dev": "wrangler d1 migrations apply tvkids --local && wrangler dev --test-scheduled",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "migrate": "wrangler d1 migrations apply tvkids --remote"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261129.1",
+    "typescript": "^7.0.2",
+    "wrangler": "^4.169.1"
+  }
+}

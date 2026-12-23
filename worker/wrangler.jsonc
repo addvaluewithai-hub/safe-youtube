@@ -1,0 +1,23 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "tvkids",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "observability": { "enabled": true },
+  "assets": {
+    "directory": "../dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/player", "/email/*"]
+  },
+  // the activity log, parents' emails and the backup of the approved list
+  "d1_databases": [{ "binding": "DB", "database_name": "tvkids", "database_id": "ac934993-9c8f-423f-97eb-c81d3e4fd2bf" }],
+  // daily reports: each family has its own time, this only looks for the ones that are due
+  "triggers": { "crons": ["*/10 * * * *"] },
+  "send_email": [{ "name": "EMAIL" }],
+  "vars": {
+    // Must be a domain of this Cloudflare account with Email Routing or Email Sending turned on.
+    "MAIL_FROM": "tvkids@yasserhawas.site",
+    "PUBLIC_URL": "https://tvkids.addvaluewithai.workers.dev"
+  }
+}
