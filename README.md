@@ -12,7 +12,8 @@ A safe, cute video app for kids. It looks and feels like a familiar video app (h
 - أو يختار من **٩٨ قناة مقترحة** متراجعة.
 - الطفل بيشوف فيديوهات القنوات دي بس: الرئيسية، البحث، والاقتراحات كلها من نفس القنوات.
 - المشغّل هو مشغّل يوتيوب الرسمي (IFrame) لكن من غير أزرار يوتيوب، وفوقه طبقة بتمنع أي ضغطة توصل ليوتيوب، فالطفل مايقدرش يخرج من التطبيق.
-- **سجل المشاهدة وسجل البحث** بيظهروا لولي الأمر بس (ورا الرقم السري)، ومافيش زرار لمسحهم.
+- **سجل المشاهدة وسجل البحث** بيظهروا لولي الأمر بس (ورا الرقم السري). محفوظين برّه الجهاز، وقاعدة البيانات نفسها بترفض مسحهم أو تعديلهم.
+- **تقرير يومي على الإيميل** لحد ٥ أولياء أمور: وقت المشاهدة، والفيديوهات، والبحث، وأي نشاط تاني.
 
 ## Features
 
@@ -32,17 +33,20 @@ A safe, cute video app for kids. It looks and feels like a familiar video app (h
 - **Add**: search YouTube itself (Restricted Mode) or paste a channel / video / playlist link. Approve one video, a whole channel or a whole playlist, with a preview first. ✓ marks verified channels.
 - **Approved**: everything added so far, with delete buttons.
 - **Suggested**: 98 hand-picked channels in 5 categories.
-- **History**: what was watched and what was searched. Parents only, and there is no button to clear it.
+- **History**: what was watched (and for how long) and what was searched. Parents only. It is kept on the server, so clearing the app or the browser doesn't clear it.
+- **Daily report by email** to up to 5 parents, at an hour they choose: watch time, videos, searches, wrong PIN attempts, changes to the approved list. Each address confirms first, and every report has a stop link.
+- **Restore by email** on a wiped or new device: brings back the approved list and the history.
 
 ## How it works
 
 ```
  Expo app (iOS / Android / Web)                Cloudflare Worker  (worker/)
  ─────────────────────────────                 ───────────────────────────
- channels, PIN, logs: on device  ──/api/feed──▶ reads each approved channel's public RSS feed
+ app (works offline)              ──/api/feed──▶ reads each approved channel's public RSS feed
  channel page                    ──/api/channel▶ up to ~100 videos of one section (new, popular, Shorts)
                                  ──/api/resolve▶ turns @handle / URL / video link into a channel
  parent search                   ──/api/search─▶ YouTube search in Restricted Mode (videos / channels / playlists)
+ activity queue on the device    ──/api/family▶ activity log, parents' emails, backup (D1) + daily report (cron)
  player (WebView / iframe)       ──/player────▶ page hosting YouTube's IFrame player (no YT controls)
                                                + serves the web build (dist/)
 ```
@@ -51,6 +55,14 @@ A safe, cute video app for kids. It looks and feels like a familiar video app (h
 - **Videos are played with YouTube's official embedded player**, so playback and ads stay within YouTube's terms.
 - Safety in the player: YouTube's controls are off (`controls=0`), a transparent layer catches every touch, and on mobile the WebView refuses to navigate anywhere outside the player.
 - If a video won't play, the app shows a friendly message, moves to the next one and hides that video for a few hours. After three failures in a row it stops, since that means the connection is the problem.
+
+### The activity log and the reports (`worker/src/family.ts`, `worker/src/report.ts`)
+
+- The app writes everything to a queue on the device first and sends it when there is a connection.
+- `events` in D1 only grows: triggers in `worker/migrations/0001_family.sql` refuse `DELETE`, and any `UPDATE` other than a longer watch time.
+- A cron job runs every ten minutes and sends the reports that are due in each family's own time zone. Each event remembers how much of it was reported, so a device that was offline for days, or a video still playing at report time, is neither missed nor counted twice.
+- Emails go out through [Cloudflare Email Service](https://developers.cloudflare.com/email-service/) from `MAIL_FROM` in `worker/wrangler.jsonc`, which has to be on a domain of the account with Email Routing or Email Sending turned on.
+  **On the Workers Free plan Cloudflare only delivers to addresses verified in the account** (Email > Destination addresses). Others show as "not enabled yet" in Settings and are tried again every hour. The Workers Paid plan with a sending domain reaches any address.
 
 ## Project layout
 
@@ -96,7 +108,8 @@ Point the app at another Worker with `EXPO_PUBLIC_API_URL=https://your-worker.wo
 ## Deploy
 
 ```bash
-npm run deploy         # builds the web app and deploys the Worker (needs CLOUDFLARE_API_TOKEN)
+npm --prefix worker run migrate   # only when worker/migrations has something new
+npm run deploy                    # builds the web app and deploys the Worker (needs CLOUDFLARE_API_TOKEN)
 ```
 
 Store builds: `npx eas-cli@latest build -p android` / `-p ios`.

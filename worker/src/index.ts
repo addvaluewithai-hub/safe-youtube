@@ -11,17 +11,20 @@
  *        -> { videos: Video[] }  up to ~100 videos of one channel, for the channel page
  * - GET  /player?v=<videoId>&t=<sec> -> HTML page hosting the YouTube IFrame player with no controls.
  *        The app puts its own controls on top, so kids can't tap through to YouTube.
+ * - /api/family/...                 -> the activity log, parents' emails and backup (family.ts, D1 database)
+ * - /email/confirm, /email/stop     -> the buttons in the emails; daily reports go out from `scheduled`
  * - everything else                -> static web build (Expo web export in ../dist)
  *
  * No YouTube API key is needed: channel feeds come from YouTube's public RSS.
  * If the optional secret YT_API_KEY is set, videos get durations as well.
  */
 
-export interface Env {
+export interface Env extends FamilyEnv {
   ASSETS: Fetcher;
   YT_API_KEY?: string;
 }
 
+import { emailPages, familyApi, sendDueReports, type FamilyEnv } from './family';
 import {
   CHANNEL_ID_RE,
   CHANNEL_LISTS,
@@ -41,8 +44,8 @@ import {
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type',
+  'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
 };
 
 function json(data: unknown, status = 200, maxAge = 0): Response {
@@ -433,11 +436,23 @@ export default {
         });
       }
 
+      if (/^\/api\/family(\/|$)/.test(url.pathname)) {
+        const res = await familyApi(req, url, env);
+        for (const [k, v] of Object.entries(CORS)) res.headers.set(k, v);
+        return res;
+      }
+      if (url.pathname.startsWith('/email/')) return await emailPages(req, url, env);
+
       if (url.pathname === '/api/health') return json({ ok: true });
     } catch (err) {
       return json({ error: String(err) }, 500);
     }
 
     return env.ASSETS.fetch(req);
+  },
+
+  async scheduled(event: ScheduledController, env: Env) {
+    const r = await sendDueReports(env, event.scheduledTime);
+    if (r.due) console.log(JSON.stringify({ reports: r }));
   },
 } satisfies ExportedHandler<Env>;

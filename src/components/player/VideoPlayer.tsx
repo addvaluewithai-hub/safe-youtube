@@ -6,6 +6,8 @@ import { ActivityIndicator, PanResponder, Pressable, StyleSheet, View } from 're
 import { Text } from '@/components/Text';
 
 import { clock } from '@/lib/format';
+import { useWatchTime } from '@/lib/activity';
+import type { Video } from '@/lib/types';
 import { flushProgress, knownDuration, resumeAt, saveProgress } from '@/lib/progress';
 import { ACCENT } from '@/lib/theme';
 
@@ -32,6 +34,8 @@ type Props = {
   gesturesDisabled?: boolean;
   /** carry on from where the child stopped, and remember where they stop this time */
   resume?: boolean;
+  /** the child is watching this: count the time. Not set for a parent's preview. */
+  watching?: Video;
 };
 
 const HIDE_AFTER = 3000;
@@ -67,6 +71,8 @@ export function VideoPlayer(props: Props) {
   useEffect(() => {
     if (playing && controls) armHide();
   }, [playing, controls, armHide]);
+
+  useWatchTime(props.watching, playing);
 
   // leaving the page, or moving to another video, keeps the last second
   useEffect(() => () => flushProgress(), []);

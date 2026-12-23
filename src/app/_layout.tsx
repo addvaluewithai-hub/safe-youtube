@@ -6,7 +6,7 @@ import {
   BalooBhaijaan2_800ExtraBold,
   useFonts,
 } from '@expo-google-fonts/baloo-bhaijaan-2';
-import { DefaultTheme, ThemeProvider } from 'expo-router';
+import { DefaultTheme, ThemeProvider, usePathname } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { Stack } from 'expo-router/stack';
 import * as ScreenOrientation from 'expo-screen-orientation';
@@ -15,6 +15,7 @@ import { useEffect } from 'react';
 import { Platform } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { useActivitySync, useSessionTime } from '@/lib/activity';
 import { StoreProvider } from '@/lib/store';
 import { usePalette } from '@/lib/theme';
 
@@ -24,6 +25,14 @@ if (Platform.OS === 'web' && typeof document !== 'undefined') {
 }
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
+
+/** Counts the child's time in the app and keeps the activity log on its way to the server. */
+function Activity() {
+  const path = usePathname();
+  useSessionTime(!path.startsWith('/parent'));
+  useActivitySync();
+  return null;
+}
 
 export default function RootLayout() {
   const p = usePalette();
@@ -49,6 +58,7 @@ export default function RootLayout() {
     <SafeAreaProvider>
       <ThemeProvider value={{ ...base, colors: { ...base.colors, background: p.bg, card: p.bg, text: p.text, primary: p.accent, border: p.border } }}>
         <StoreProvider>
+          <Activity />
           <StatusBar style="dark" />
           <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: p.bg } }}>
             <Stack.Screen name="(tabs)" />

@@ -9,9 +9,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Avatar } from '@/components/Avatar';
 import { Chips } from '@/components/Chips';
 import { TopChrome, useChromeScroll } from '@/components/Chrome';
+import { Reports } from '@/components/parent/Reports';
+import { Restore } from '@/components/parent/Restore';
 import { YouTubeSearch } from '@/components/parent/YouTubeSearch';
 import { RoundBtn } from '@/components/TopBar';
 import SUGGESTED from '@/data/suggested-channels.json';
+import { hasFamily, logPin, readLog, type LogRow } from '@/lib/activity';
 import { goBack as close } from '@/lib/open';
 import { useStore } from '@/lib/store';
 import { ACCENT, FONT, K, softShadow, usePalette } from '@/lib/theme';
@@ -22,15 +25,17 @@ import { useLayout } from '@/lib/useColumns';
 export default function Parent() {
   const { pin } = useStore();
   const [unlocked, setUnlocked] = useState(false);
+  const [restoring, setRestoring] = useState(false);
 
-  if (!pin) return <PinSetup onDone={() => setUnlocked(true)} onCancel={close} />;
+  if (restoring) return <Restore onDone={() => setRestoring(false)} onCancel={() => setRestoring(false)} />;
+  if (!pin) return <PinSetup onDone={() => setUnlocked(true)} onCancel={close} onRestore={hasFamily() ? undefined : () => setRestoring(true)} />;
   if (!unlocked) return <PinEntry title="منطقة ولي الأمر" subtitle="اكتب الرقم السري" onOk={() => setUnlocked(true)} onCancel={close} />;
   return <Manage />;
 }
 
 // ---------------- PIN ----------------
 
-function Pad({ title, subtitle, onComplete, onCancel, error }: { title: string; subtitle?: string; onComplete: (code: string) => void; onCancel: () => void; error?: string }) {
+function Pad({ title, subtitle, onComplete, onCancel, error, onRestore }: { title: string; subtitle?: string; onComplete: (code: string) => void; onCancel: () => void; error?: string; onRestore?: () => void }) {
   const p = usePalette();
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
@@ -91,6 +96,11 @@ function Pad({ title, subtitle, onComplete, onCancel, error }: { title: string; 
           ),
         )}
       </View>
+      {onRestore && (
+        <Pressable onPress={onRestore} hitSlop={8} style={{ marginTop: 14 }}>
+          <Text style={{ color: K.ink, fontWeight: '700', fontSize: 14.5, textDecorationLine: 'underline' }}>استخدمت TV Kids قبل كده؟ استرجاع بالإيميل</Text>
+        </Pressable>
+      )}
     </ScrollView>
   );
 }
@@ -98,11 +108,23 @@ function Pad({ title, subtitle, onComplete, onCancel, error }: { title: string; 
 function PinEntry({ title, subtitle, onOk, onCancel }: { title: string; subtitle: string; onOk: () => void; onCancel: () => void }) {
   const { pin } = useStore();
   const [err, setErr] = useState<string>();
-  return <Pad title={title} subtitle={subtitle} error={err} onCancel={onCancel} onComplete={(c) => (c === pin ? onOk() : setErr('الرقم السري غلط'))} />;
+  return (
+    <Pad
+      title={title}
+      subtitle={subtitle}
+      error={err}
+      onCancel={onCancel}
+      onComplete={(c) => {
+        logPin(c === pin); // wrong tries show up in the parents' report
+        if (c === pin) onOk();
+        else setErr('الرقم السري غلط');
+      }}
+    />
+  );
 }
 
 /** New PIN, typed twice. */
-function PinSetup({ changing = false, onDone, onCancel }: { changing?: boolean; onDone: () => void; onCancel: () => void }) {
+function PinSetup({ changing = false, onDone, onCancel, onRestore }: { changing?: boolean; onDone: () => void; onCancel: () => void; onRestore?: () => void }) {
   const { setPin } = useStore();
   const [first, setFirst] = useState<string | null>(null);
   const [err, setErr] = useState<string>();
@@ -114,6 +136,7 @@ function PinSetup({ changing = false, onDone, onCancel }: { changing?: boolean; 
         subtitle="٤ أرقام، عشان الأطفال ما يغيروش القنوات"
         onComplete={(c) => (setFirst(c), setErr(undefined))}
         onCancel={onCancel}
+        onRestore={onRestore}
         error={err}
       />
     );
@@ -211,6 +234,8 @@ function Settings({ pinChanged, onChangePin }: { pinChanged: boolean; onChangePi
   const { childName, setChildName } = useStore();
   return (
     <Page>
+      <Reports />
+
       <View style={[styles.card, softShadow]}>
         <Text style={styles.cardTitle}>الرقم السري 🔐</Text>
         <Text style={styles.cardText}>بيقفل منطقة ولي الأمر، عشان الطفل مايقدرش يضيف قنوات أو يشوف السجل.</Text>
@@ -375,7 +400,7 @@ function Suggested() {
 
 // ---------------- parent-only logs (no delete button on purpose) ----------------
 
-const whenFmt = new Intl.DateTimeFormat('ar-EG', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+const whenFmt = new Intl.DateTimeFormat('ar-EG', { hour: 'numeric', minute: '2-digit' });
 const dayFmt = new Intl.DateTimeFormat('ar-EG', { weekday: 'long', day: 'numeric', month: 'long' });
 
 function groupByDay<T extends { at: number }>(rows: T[]) {
@@ -388,58 +413,122 @@ function groupByDay<T extends { at: number }>(rows: T[]) {
   return out;
 }
 
+const minutes = (s: number) => (s < 60 ? 'أقل من دقيقة' : `${Math.round(s / 60).toLocaleString('ar-EG')} د`);
+
+/** The full log from the server, newest first; what is on this device when there's no connection. */
+function useLog(kind: 'watch' | 'search') {
+  const { watchLog, searchLog } = useStore();
+  const [data, setData] = useState<{ total: number; more: boolean; rows: LogRow[] } | null>(null);
+  const [offline, setOffline] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let gone = false;
+    readLog(kind).then(
+      (d) => !gone && setData(d),
+      () => !gone && setOffline(true),
+    );
+    return () => {
+      gone = true;
+    };
+  }, [kind]);
+  const older = async () => {
+    const last = data?.rows.at(-1);
+    if (!last || busy) return;
+    setBusy(true);
+    try {
+      const d = await readLog(kind, last.at);
+      setData((x) => (x ? { total: d.total, more: d.more, rows: [...x.rows, ...d.rows] } : d));
+    } catch {}
+    setBusy(false);
+  };
+  const local: LogRow[] =
+    kind === 'watch'
+      ? watchLog.map((w) => ({ id: `${w.id}${w.at}`, kind, at: w.at, seconds: 0, data: { v: w.id, title: w.title, ch: w.channelTitle } }))
+      : searchLog.map((x) => ({ id: `${x.q}${x.at}`, kind, at: x.at, seconds: 0, data: { q: x.q, results: x.results } }));
+  const loading = !data && !offline;
+  return { rows: data?.rows ?? (offline ? local : []), total: data?.total ?? local.length, more: !!data?.more, older, busy, loading, offline };
+}
+
+function LogHead({ text, offline }: { text: string; offline: boolean }) {
+  return (
+    <View style={styles.logHead}>
+      <MaterialCommunityIcons name={offline ? 'cloud-off-outline' : 'cloud-lock-outline'} size={20} color={offline ? '#A86A00' : '#1E9E72'} />
+      <Text style={{ flex: 1, color: K.ink, fontSize: 13.5, lineHeight: 20 }}>
+        {text} {offline ? '• مفيش إنترنت، ده اللي على الجهاز بس' : '• محفوظ برّه الجهاز ومابيتمسحش'}
+      </Text>
+    </View>
+  );
+}
+
+function Older({ show, busy, onPress }: { show: boolean; busy: boolean; onPress: () => void }) {
+  if (!show) return null;
+  return (
+    <Pressable onPress={onPress} style={({ pressed }) => [styles.older, softShadow, pressed && { transform: [{ scale: 0.97 }] }]}>
+      <Text style={{ color: K.ink, fontWeight: '800', fontSize: 15 }}>{busy ? 'ثانية واحدة...' : 'عرض الأقدم'}</Text>
+    </Pressable>
+  );
+}
+
 function WatchLog() {
-  const p = usePalette();
-  const { watchLog } = useStore();
-  if (!watchLog.length) return <EmptyLog text="لسه مفيش فيديوهات اتشافت" />;
+  const log = useLog('watch');
+  if (log.loading) return <EmptyLog text="بنجيب السجل..." />;
+  if (!log.rows.length) return <EmptyLog text="لسه مفيش فيديوهات اتشافت" />;
   return (
     <View>
-      <Text style={[styles.label, { color: p.textSecondary }]}>{watchLog.length} مرة مشاهدة • السجل ده بيظهر لولي الأمر بس ومش بيتمسح</Text>
-      {groupByDay(watchLog).map((g) => (
-        <View key={g.day}>
-          <Text style={[styles.day, { color: p.text }]}>{g.day}</Text>
-          {g.rows.map((r) => (
-            <View key={r.id + r.at} style={[styles.logRow, softShadow]}>
-              <Image source={{ uri: r.thumbnail }} style={styles.logThumb} contentFit="cover" />
-              <View style={{ flex: 1 }}>
-                <Text numberOfLines={2} style={{ color: p.text, fontWeight: '600', fontSize: 14, lineHeight: 20 }}>
-                  {r.title}
-                </Text>
-                <Text numberOfLines={1} style={{ color: p.textSecondary, fontSize: 12 }}>
-                  {r.channelTitle} • {whenFmt.format(r.at)}
-                </Text>
+      <LogHead offline={log.offline} text={`${log.total.toLocaleString('ar-EG')} مرة مشاهدة`} />
+      {groupByDay(log.rows).map((g) => {
+        const seconds = g.rows.reduce((s, r) => s + r.seconds, 0);
+        return (
+          <View key={g.day}>
+            <Text style={styles.day}>
+              {g.day}
+              {seconds > 0 ? <Text style={{ color: K.inkSoft, fontWeight: '600', fontSize: 13.5 }}>{`  •  ${minutes(seconds)}`}</Text> : null}
+            </Text>
+            {g.rows.map((r) => (
+              <View key={r.id} style={[styles.logRow, softShadow]}>
+                <Image source={{ uri: `https://i.ytimg.com/vi/${r.data.v}/mqdefault.jpg` }} style={styles.logThumb} contentFit="cover" />
+                <View style={{ flex: 1 }}>
+                  <Text numberOfLines={2} style={{ color: K.ink, fontWeight: '600', fontSize: 14, lineHeight: 20 }}>
+                    {r.data.title}
+                  </Text>
+                  <Text numberOfLines={1} style={{ color: K.inkSoft, fontSize: 12 }}>
+                    {[whenFmt.format(r.at), r.seconds ? minutes(r.seconds) : '', r.data.ch].filter(Boolean).join(' • ')}
+                  </Text>
+                </View>
               </View>
-            </View>
-          ))}
-        </View>
-      ))}
+            ))}
+          </View>
+        );
+      })}
+      <Older show={log.more} busy={log.busy} onPress={log.older} />
     </View>
   );
 }
 
 function SearchLog() {
-  const p = usePalette();
-  const { searchLog } = useStore();
-  if (!searchLog.length) return <EmptyLog text="لسه مفيش عمليات بحث" />;
+  const log = useLog('search');
+  if (log.loading) return <EmptyLog text="بنجيب السجل..." />;
+  if (!log.rows.length) return <EmptyLog text="لسه مفيش عمليات بحث" />;
   return (
     <View>
-      <Text style={[styles.label, { color: p.textSecondary }]}>{searchLog.length} عملية بحث • السجل ده بيظهر لولي الأمر بس ومش بيتمسح</Text>
-      {groupByDay(searchLog).map((g) => (
+      <LogHead offline={log.offline} text={`${log.total.toLocaleString('ar-EG')} عملية بحث`} />
+      {groupByDay(log.rows).map((g) => (
         <View key={g.day}>
-          <Text style={[styles.day, { color: p.text }]}>{g.day}</Text>
+          <Text style={styles.day}>{g.day}</Text>
           {g.rows.map((r) => (
-            <View key={r.q + r.at} style={[styles.searchRow, softShadow]}>
+            <View key={r.id} style={[styles.searchRow, softShadow]}>
               <MaterialCommunityIcons name="magnify" size={20} color={K.blueDeep} />
-              <Text style={{ color: p.text, fontWeight: '700', fontSize: 15, flex: 1 }} numberOfLines={1}>
-                {r.q}
+              <Text style={{ color: K.ink, fontWeight: '700', fontSize: 15, flex: 1 }} numberOfLines={1}>
+                {r.data.q}
               </Text>
-              <Text style={{ color: p.textSecondary, fontSize: 12 }}>
-                {r.results ? `${r.results} نتيجة` : 'مفيش نتايج'} • {whenFmt.format(r.at)}
+              <Text style={{ color: K.inkSoft, fontSize: 12 }}>
+                {r.data.results ? `${r.data.results.toLocaleString('ar-EG')} نتيجة` : 'مفيش نتايج'} • {whenFmt.format(r.at)}
               </Text>
             </View>
           ))}
         </View>
       ))}
+      <Older show={log.more} busy={log.busy} onPress={log.older} />
     </View>
   );
 }
@@ -511,7 +600,9 @@ const styles = StyleSheet.create({
   segWrap: { flex: 1, maxWidth: 760, flexDirection: 'row', backgroundColor: '#fff', borderRadius: 20, padding: 3, gap: 2 },
   seg: { flex: 1, alignItems: 'center', justifyContent: 'center', height: 42, borderRadius: 17 },
   segWide: { flexDirection: 'row', gap: 6 },
-  day: { fontSize: 15, fontWeight: '800', marginTop: 14, marginBottom: 8 },
+  day: { fontSize: 15, fontWeight: '800', color: K.ink, marginTop: 14, marginBottom: 8 },
+  logHead: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#fff', borderRadius: 14, paddingHorizontal: 12, paddingVertical: 8 },
+  older: { alignSelf: 'center', backgroundColor: '#fff', borderRadius: 22, paddingHorizontal: 28, height: 44, justifyContent: 'center', marginTop: 12 },
   logRow: { flexDirection: 'row', gap: 10, alignItems: 'center', backgroundColor: '#fff', borderRadius: 16, padding: 6, marginBottom: 8 },
   rowThumb: { width: 72, aspectRatio: 16 / 9, borderRadius: 8 },
   logToggle: { flexDirection: 'row', gap: 8, marginBottom: 12 },

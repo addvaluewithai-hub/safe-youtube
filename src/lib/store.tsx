@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { fetchChannelList, fetchFeed, resolveChannel } from './api';
+import { findFamily, flushActivity, hasFamily, loadActivity, logApprove, logPinChanged, logSave, logSearchEvent, logWatch, oldHistory, setBackup, startFamily, type Backup } from './activity';
 import { loadProgress } from './progress';
 import type { Channel, ChannelList, Playlist, SearchEntry, Video, WatchEntry } from './types';
 
@@ -53,6 +54,8 @@ type Store = Persisted & {
   logSearch: (q: string, results: number) => void;
   toggleSaved: (v: Video) => void;
   markBroken: (id: string) => void;
+  /** puts back what the server kept for this family, on a device that lost it */
+  applyBackup: (childName: string | undefined, b: Backup | undefined) => void;
 };
 
 type Actions = Pick<
@@ -63,7 +66,7 @@ type Actions = Pick<
   | 'removePlaylist'
   | 'addVideo'
   | 'removeVideo'
-  | 'setPin' | 'setChildName' | 'markWatched' | 'logSearch' | 'toggleSaved' | 'markBroken'
+  | 'setPin' | 'setChildName' | 'markWatched' | 'logSearch' | 'toggleSaved' | 'markBroken' | 'applyBackup'
 >;
 
 const KEY = 'tvkids:v1';
@@ -89,7 +92,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [state.channels, state.playlists]);
 
   useEffect(() => {
-    Promise.all([AsyncStorage.getItem(KEY), AsyncStorage.getItem(FEED_KEY), loadProgress()])
+    Promise.all([AsyncStorage.getItem(KEY), AsyncStorage.getItem(FEED_KEY), loadProgress(), loadActivity()])
       .then(([raw, rawFeed]) => {
         // `feed` and `broken` were stored here by the first version. `broken` hid videos for good after one
         // failure (Shorts above all), so it is dropped and those videos come back.
@@ -164,19 +167,87 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
     return p;
   }, []);
+  // latest state for the actions below, which are created once
+  const current = useRef(state);
+  useEffect(() => {
+    current.current = state;
+  }, [state]);
+
+  // the approved list travels with the activity log, so a wiped device can get it back
+  const { pin, childName, channels, playlists, videos } = state;
+  const hasPin = !!pin;
+  useEffect(() => {
+    if (!ready || !pin) return;
+    setBackup(childName, { pin, channels, playlists, videos });
+    const t = setTimeout(() => flushActivity(), 2500);
+    return () => clearTimeout(t);
+  }, [ready, pin, childName, channels, playlists, videos]);
+
+  // The server log starts with the first PIN. Without a connection it is tried again until it works; meanwhile
+  // everything waits in the queue on the device.
+  useEffect(() => {
+    if (!ready || !hasPin || hasFamily()) return;
+    const start = () => {
+      const s = current.current;
+      startFamily(s.childName, () => oldHistory(s.watchLog, s.searchLog))
+        .then(() => {
+          clearInterval(t);
+          setBackup(s.childName, { pin: s.pin, channels: s.channels, playlists: s.playlists, videos: s.videos });
+          flushActivity();
+        })
+        .catch(() => {});
+    };
+    const t = setInterval(start, 60000);
+    start();
+    return () => clearInterval(t);
+  }, [ready, hasPin]);
+
   // actions only use the functional setState, so they are created once and keep a stable identity
   const actions = useMemo<Actions>(
     () => ({
-        addChannel: (c) =>
-          setState((s) => (s.channels.some((x) => x.id === c.id) ? s : { ...s, channels: [...s.channels, c] })),
-        removeChannel: (id) => setState((s) => ({ ...s, channels: s.channels.filter((c) => c.id !== id) })),
-        addPlaylist: (p) => setState((s) => (s.playlists.some((x) => x.id === p.id) ? s : { ...s, playlists: [...s.playlists, p] })),
-        removePlaylist: (id) => setState((s) => ({ ...s, playlists: s.playlists.filter((p) => p.id !== id) })),
-        addVideo: (v) => setState((s) => (s.videos.some((x) => x.id === v.id) ? s : { ...s, videos: [{ ...v, playlistId: undefined }, ...s.videos] })),
-        removeVideo: (id) => setState((s) => ({ ...s, videos: s.videos.filter((v) => v.id !== id) })),
-        setPin: (pin) => setState((s) => ({ ...s, pin })),
+        addChannel: (c) => {
+          logApprove('channel', c.title, true);
+          setState((s) => (s.channels.some((x) => x.id === c.id) ? s : { ...s, channels: [...s.channels, c] }));
+        },
+        removeChannel: (id) => {
+          logApprove('channel', current.current.channels.find((c) => c.id === id)?.title ?? '', false);
+          setState((s) => ({ ...s, channels: s.channels.filter((c) => c.id !== id) }));
+        },
+        addPlaylist: (p) => {
+          logApprove('playlist', p.title, true);
+          setState((s) => (s.playlists.some((x) => x.id === p.id) ? s : { ...s, playlists: [...s.playlists, p] }));
+        },
+        removePlaylist: (id) => {
+          logApprove('playlist', current.current.playlists.find((p) => p.id === id)?.title ?? '', false);
+          setState((s) => ({ ...s, playlists: s.playlists.filter((p) => p.id !== id) }));
+        },
+        addVideo: (v) => {
+          logApprove('video', v.title, true);
+          setState((s) => (s.videos.some((x) => x.id === v.id) ? s : { ...s, videos: [{ ...v, playlistId: undefined }, ...s.videos] }));
+        },
+        removeVideo: (id) => {
+          logApprove('video', current.current.videos.find((v) => v.id === id)?.title ?? '', false);
+          setState((s) => ({ ...s, videos: s.videos.filter((v) => v.id !== id) }));
+        },
+        setPin: (pin) => {
+          if (current.current.pin) logPinChanged();
+          setState((s) => ({ ...s, pin }));
+        },
+        applyBackup: (childName, b) =>
+          setState((s) => {
+            const join = <T extends { id: string }>(mine: T[], kept: T[] = []) => [...mine, ...kept.filter((x) => !mine.some((m) => m.id === x.id))];
+            return {
+              ...s,
+              pin: s.pin ?? b?.pin ?? null,
+              childName: s.childName || childName || '',
+              channels: join(s.channels, b?.channels),
+              playlists: join(s.playlists, b?.playlists),
+              videos: join(s.videos, b?.videos),
+            };
+          }),
         setChildName: (childName) => setState((s) => ({ ...s, childName })),
-        markWatched: (v) =>
+        markWatched: (v) => {
+          logWatch(v);
           setState((s) => {
             const last = s.watchLog[0];
             const now = Date.now();
@@ -189,8 +260,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               kept: keep(s.kept, v),
               watchLog: dup ? s.watchLog : [entry, ...s.watchLog].slice(0, 2000),
             };
-          }),
-        logSearch: (q, results) =>
+          });
+        },
+        logSearch: (q, results) => {
+          logSearchEvent(q, results);
           setState((s) => {
             const now = Date.now();
             const last = s.searchLog[0];
@@ -198,13 +271,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             const refine = last && now - last.at < 15000 && (q.startsWith(last.q) || last.q.startsWith(q));
             const entry: SearchEntry = { q, at: now, results };
             return { ...s, searchLog: [entry, ...(refine ? s.searchLog.slice(1) : s.searchLog)].slice(0, 1000) };
-          }),
-        toggleSaved: (v) =>
+          });
+        },
+        toggleSaved: (v) => {
+          logSave(v, !current.current.saved.includes(v.id));
           setState((s) => ({
             ...s,
             saved: s.saved.includes(v.id) ? s.saved.filter((x) => x !== v.id) : [v.id, ...s.saved],
             kept: keep(s.kept, v),
-          })),
+          }));
+        },
         markBroken: (id) =>
           setState((s) => {
             const now = Date.now();
@@ -214,6 +290,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }),
     [],
   );
+
+  // web: nothing here, but the browser still remembers the family (see findFamily)
+  const { applyBackup } = actions;
+  useEffect(() => {
+    if (ready && !hasPin) findFamily().then((f) => f && applyBackup(f.childName, f.backup));
+  }, [ready, hasPin, applyBackup]);
 
   const value = useMemo<Store>(() => {
     const allowed = new Set(state.channels.map((c) => c.id));

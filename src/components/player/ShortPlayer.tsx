@@ -4,6 +4,7 @@ import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 
 import { ShortCover } from '@/components/ShortCard';
 import { Text } from '@/components/Text';
+import { useWatchTime } from '@/lib/activity';
 import { K } from '@/lib/theme';
 import type { Video } from '@/lib/types';
 
@@ -18,6 +19,7 @@ export function ShortPlayer({ video, onError, onPlaying }: { video: Video; onErr
   const surface = useRef<SurfaceHandle>(null);
   const [state, setState] = useState<'loading' | 'playing' | 'paused' | 'error'>('loading');
   const [frac, setFrac] = useState(0);
+  useWatchTime(video, state === 'playing');
 
   // the browser may refuse to start by itself: offer the play button instead of an endless spinner
   useEffect(() => {

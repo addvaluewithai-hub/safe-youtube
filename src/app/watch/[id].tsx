@@ -115,6 +115,7 @@ export default function Watch() {
     <VideoPlayer
       key={video.id}
       resume
+      watching={video}
       videoId={video.id}
       fullscreen={fullscreen}
       onToggleFullscreen={fullscreen ? exitFs : enterFs}
